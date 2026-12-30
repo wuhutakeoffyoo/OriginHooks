@@ -236,7 +236,8 @@ class LockIslandView(
                 heightSpring.target = restHeight
                 growSpring.target = 0f
                 contentSpring.target = 1f
-                ringSpring.target = 0f
+                // Keep the 3D ring visible and spinning even while waiting for unlock.
+                ringSpring.target = 1f
                 settleSpring.target = 0f
                 openSpring.target = 0f
             }
@@ -326,7 +327,8 @@ class LockIslandView(
                 contentSpring.target = 1f
                 ringSpring.target = 0f
                 settleSpring.target = 0f
-                unlockBadgeSpring.target = 0f
+                // Drives the green unlock bar so it sweeps left-to-right to full width.
+                unlockBadgeSpring.target = 1f
                 openSpring.target = 0f
                 if (neverExpand) {
                     widthSpring.target = expRestWidth
@@ -601,15 +603,22 @@ class LockIslandView(
             val maxTextW = (right - textX - 14f * u).coerceAtLeast(40f * u)
             val (rawTitle, rawSub) = localizedLabels()
             val title = TextUtils.ellipsize(rawTitle, titlePaint, maxTextW, TextUtils.TruncateAt.END).toString()
-            val sub = TextUtils.ellipsize(rawSub, subPaint, maxTextW, TextUtils.TruncateAt.END).toString()
+            val hasSub = rawSub.isNotBlank()
+            val sub = if (hasSub) {
+                TextUtils.ellipsize(rawSub, subPaint, maxTextW, TextUtils.TruncateAt.END).toString()
+            } else {
+                ""
+            }
 
             titlePaint.color = Color.WHITE
             titlePaint.alpha = (250f * textAlpha).toInt()
-            canvas.drawText(title, textX, badgeY - 2f * u, titlePaint)
+            canvas.drawText(title, textX, if (hasSub) badgeY - 2f * u else badgeY + 4.5f * u, titlePaint)
 
-            subPaint.color = accentColor
-            subPaint.alpha = (235f * textAlpha).toInt()
-            canvas.drawText(sub, textX, badgeY + 12f * u, subPaint)
+            if (hasSub) {
+                subPaint.color = accentColor
+                subPaint.alpha = (235f * textAlpha).toInt()
+                canvas.drawText(sub, textX, badgeY + 12f * u, subPaint)
+            }
         }
 
         // 4. Optional sweeping scan progress bar along the bottom edge
@@ -661,10 +670,10 @@ class LockIslandView(
         val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
         return when (mode) {
             Mode.UNLOCKED -> when (lang) {
-                "vi" -> "Đã mở khóa" to "Đã mở khóa trên Đảo"
-                "zh" -> "已解锁" to "灵动岛锁已打开"
-                "ru" -> "Разблокировано" to "Замок в Острове открыт"
-                else -> "Unlocked" to "Island lock opened"
+                "vi" -> "Đã mở khóa" to ""
+                "zh" -> "已解锁" to ""
+                "ru" -> "Разблокировано" to ""
+                else -> "Unlocked" to ""
             }
             Mode.FAILED -> when (lang) {
                 "vi" -> "Không nhận diện được" to "Thử lại hoặc dùng vân tay"
@@ -673,16 +682,16 @@ class LockIslandView(
                 else -> "Face not recognized" to "Try again"
             }
             Mode.SCANNING -> when (lang) {
-                "vi" -> "Đang quét khuôn mặt" to "Khóa trên Đảo"
-                "zh" -> "正在扫描面部" to "灵动岛锁定"
-                "ru" -> "Сканирование лица" to "Замок в Острове"
-                else -> "Scanning face" to "Island lock"
+                "vi" -> "Đang quét khuôn mặt" to ""
+                "zh" -> "正在扫描面部" to ""
+                "ru" -> "Сканирование лица" to ""
+                else -> "Scanning face" to ""
             }
             else -> when (lang) {
-                "vi" -> "Face Unlock" to "Khóa trên Đảo"
-                "zh" -> "人脸解锁" to "灵动岛锁定"
-                "ru" -> "Face Unlock" to "Замок в Острове"
-                else -> "Face Unlock" to "Island lock"
+                "vi" -> "Face Unlock" to ""
+                "zh" -> "人脸解锁" to ""
+                "ru" -> "Face Unlock" to ""
+                else -> "Face Unlock" to ""
             }
         }
     }
