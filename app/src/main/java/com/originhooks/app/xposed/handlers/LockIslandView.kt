@@ -34,7 +34,10 @@ class LockIslandView(context: Context, private val anchor: Anchor) : View(contex
     private val restHeight = 32f * u
     private val bigWidth = 156f * u
     private val bigHeight = 42f * u
-    private val topY = anchor.cy - (restHeight / 2f)
+    // Keep the pill fully inside the overlay window: on some cutouts anchor.cy is
+    // close to the status-bar top edge, which makes (cy - restHeight/2) negative
+    // and clips the top of the lock capsule.
+    private val topY = max(anchor.cy - (restHeight / 2f), 8f * u)
 
     private val widthSpring = Spring(anchor.hole, 320f, 0.74f)
     private val heightSpring = Spring(anchor.hole, 320f, 0.74f)

@@ -723,7 +723,7 @@ object FeatureRegistry {
         ),
         HookFeature(
             id = FEATURE_POWER_MENU_PLUS,
-            category = FeatureCategory.SYSTEM_NETWORK,
+            category = FeatureCategory.UI_STATUSBAR,
             targetPackage = PKG_SYSTEM,
             targetAppLabel = "System Framework",
             requiresLsposed = true,

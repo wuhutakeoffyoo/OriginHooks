@@ -676,9 +676,11 @@ class NightPearlAodMusicHook(
 
     private fun isCoverShown(container: ViewGroup, binding: ContainerBinding): Boolean {
         val bmp = if (!cleanedUp && enabled) currentBitmap else null
+        val hasTrackText = binding.tv?.text?.isNotEmpty() == true
+        val hasActiveTrack = lastPkg.isNotBlank() || albumPath.isNotBlank()
         return bmp != null && !bmp.isRecycled &&
             container.visibility == View.VISIBLE &&
-            binding.tv?.text?.isNotEmpty() == true
+            (hasTrackText || hasActiveTrack)
     }
 
     /** Public fallback that picks up the container in ScreenOffClockView/ScreenOffLargeClockView. */
