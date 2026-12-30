@@ -110,7 +110,6 @@ class LockIslandView(
         textSize = 11f * u
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
     }
-    private val path = Path()
     private val arcRect = RectF()
     private val clipRect = RectF()
     private val clipPath = Path()
@@ -260,19 +259,13 @@ class LockIslandView(
                 openSpring.target = 0f
             }
             Mode.UNLOCKED -> {
+                widthSpring.target = restWidth
+                heightSpring.target = restHeight
+                growSpring.target = 0f
                 contentSpring.target = 1f
-                settleSpring.target = 1f
-                if (System.nanoTime() >= restAt) {
-                    widthSpring.target = restWidth
-                    heightSpring.target = restHeight
-                    growSpring.target = 0f
-                    ringSpring.target = 0f
-                } else {
-                    widthSpring.target = bigWidth
-                    heightSpring.target = bigHeight
-                    growSpring.target = 1f
-                    ringSpring.target = if (ringSpring.value > 0.3f) 1f else 0f
-                }
+                ringSpring.target = 0f
+                settleSpring.target = 0f
+                openSpring.target = 0f
             }
         }
     }
@@ -327,14 +320,15 @@ class LockIslandView(
                 unlockBadgeSpring.target = 0f
             }
             Mode.UNLOCKED -> {
-                widthSpring.target = if (neverExpand) expRestWidth else ew
-                heightSpring.target = if (neverExpand) expRestHeight else eh
-                growSpring.target = if (neverExpand) 0f else 1f
+                widthSpring.target = expRestWidth
+                heightSpring.target = expRestHeight
+                growSpring.target = 0f
                 contentSpring.target = 1f
                 ringSpring.target = 0f
-                settleSpring.target = 1f
-                expandCardSpring.target = if (neverExpand) 0f else 1f
-                unlockBadgeSpring.target = 1f
+                settleSpring.target = 0f
+                expandCardSpring.target = 0f
+                unlockBadgeSpring.target = 0f
+                openSpring.target = 0f
             }
         }
     }
@@ -499,26 +493,18 @@ class LockIslandView(
         val pillRadius = min(w, h) / 2f
         val radius = pillRadius + (min(pillRadius, 24f * u) - pillRadius) * expandFrac
 
-        val accentColor = when {
-            unlockFrac > 0.5f || mode == Mode.UNLOCKED -> COLOR_GREEN
-            mode == Mode.FAILED -> COLOR_RED
-            else -> COLOR_TEAL
-        }
+        val accentColor = if (mode == Mode.FAILED) COLOR_RED else COLOR_TEAL
 
         // Pure OLED black island body + subtle rim border tinted softly by state.
         blob.alpha = (252f * hiddenAlpha).toInt()
         canvas.drawRoundRect(left, top, right, bottom, radius, radius, blob)
 
-        val rimColor = when {
-            unlockFrac > 0.35f || mode == Mode.UNLOCKED -> COLOR_GREEN
-            mode == Mode.FAILED -> COLOR_RED
-            mode == Mode.SCANNING -> COLOR_TEAL
+        val rimColor = when (mode) {
+            Mode.FAILED -> COLOR_RED
+            Mode.SCANNING -> COLOR_TEAL
             else -> Color.WHITE
         }
-        val rimAlpha = when {
-            mode == Mode.SCANNING || mode == Mode.FAILED || mode == Mode.UNLOCKED -> 96f
-            else -> 56f
-        }
+        val rimAlpha = if (mode == Mode.SCANNING || mode == Mode.FAILED) 96f else 56f
         rimStroke.color = rimColor
         rimStroke.alpha = (rimAlpha * hiddenAlpha).toInt()
         canvas.drawRoundRect(
@@ -566,8 +552,8 @@ class LockIslandView(
         canvas.drawCircle(badgeX, badgeY, outerR, stroke)
 
         // 2. Inner dark badge + lock OR animated green checkmark circle
-        if (unlockFrac < 0.99f) {
-            val lockAlpha = contentAlpha * (1f - unlockFrac)
+        run {
+            val lockAlpha = contentAlpha
             fill.color = COLOR_BADGE_BG
             fill.alpha = (255f * lockAlpha).toInt()
             canvas.drawCircle(badgeX, badgeY, innerR, fill)
@@ -595,24 +581,6 @@ class LockIslandView(
                 else -> GLYPH
             }
             drawLock(canvas, badgeX, badgeY + 0.5f * u, innerR * 1.16f, lockAlpha, lockTint)
-        }
-
-        if (unlockFrac > 0.01f) {
-            val greenScale = 0.72f + 0.28f * unlockFrac
-            val gr = (outerR - 1.5f * u) * greenScale
-            fill.color = COLOR_GREEN
-            fill.alpha = (250f * contentAlpha * unlockFrac).toInt()
-            canvas.drawCircle(badgeX, badgeY, gr, fill)
-
-            drawCheckmark(
-                canvas,
-                badgeX,
-                badgeY,
-                gr * 0.54f,
-                contentAlpha * unlockFrac,
-                unlockFrac,
-                (1.85f + 0.75f * expandFrac) * u,
-            )
         }
 
         // 3. Expanded status title & accent subtitle (unobstructed below camera hole)
@@ -708,37 +676,6 @@ class LockIslandView(
         }
     }
 
-    private fun drawCheckmark(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        size: Float,
-        alpha: Float,
-        progress: Float,
-        strokeWidthPx: Float,
-    ) {
-        val p = progress.coerceIn(0f, 1f)
-        val x0 = cx - size * 0.62f
-        val y0 = cy + size * 0.04f
-        val x1 = cx - size * 0.14f
-        val y1 = cy + size * 0.52f
-        val x2 = cx + size * 0.68f
-        val y2 = cy - size * 0.44f
-
-        stroke.color = Color.WHITE
-        stroke.alpha = (255f * alpha).toInt()
-        stroke.strokeWidth = strokeWidthPx
-        path.reset()
-        path.moveTo(x0, y0)
-        val firstSeg = (p / 0.42f).coerceIn(0f, 1f)
-        path.lineTo(x0 + (x1 - x0) * firstSeg, y0 + (y1 - y0) * firstSeg)
-        if (p > 0.42f) {
-            val secondSeg = ((p - 0.42f) / 0.58f).coerceIn(0f, 1f)
-            path.lineTo(x1 + (x2 - x1) * secondSeg, y1 + (y2 - y1) * secondSeg)
-        }
-        canvas.drawPath(path, stroke)
-    }
-
     private fun drawLock(
         canvas: Canvas,
         x: Float,
@@ -749,7 +686,7 @@ class LockIslandView(
     ) {
         if (!size.isFinite() || size <= 0f || !alpha.isFinite()) return
         val a = (255f * alpha.coerceIn(0f, 1f)).toInt()
-        val rawOpen = if (config.style == Style.COMPACT) openSpring.value else 0f
+        val rawOpen = openSpring.value
         val openValue = if (rawOpen.isFinite()) rawOpen.coerceIn(0f, 1f) else 0f
         val bodyWidth = 0.91f * size
         val centerY = y + (size / 2f)

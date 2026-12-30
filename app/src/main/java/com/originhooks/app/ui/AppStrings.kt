@@ -210,6 +210,12 @@ interface AppStrings {
     val actionNeedRebootDialogTitle: String
     val actionSoftRebootJokeMsg: String
     val cnGmsNeedRebootDialogMsg: String
+    val homePendingApplyTitle: String get() = "Changes waiting to apply"
+    val homePendingApplySubtitleFmt: String get() = "%d feature(s) changed — apply to take effect"
+    val homePendingApplyRestartFmt: String get() = "Restart %s"
+    val homePendingApplyReboot: String get() = "Device reboot required"
+    val homePendingApplyRestartAction: String get() = "Restart"
+    val homePendingApplyRebootAction: String get() = "How to reboot"
 
     // Feature #6: Notification Center AI Button -> Notification History
     val featAiHistoryTitle: String
@@ -2373,6 +2379,12 @@ object VietnameseStrings : AppStrings {
     override val actionSoftRebootSubLabel = "Bấm vào đây để khởi động lại mềm"
     override val actionNeedRebootDialogTitle = "Khởi động lại mềm"
     override val actionSoftRebootJokeMsg = "Vào quản lý root - góc bên phải trên cùng - chọn khởi động lại mềm. Chứ nút này bấm cho vui :))"
+    override val homePendingApplyTitle = "Thay đổi chờ áp dụng"
+    override val homePendingApplySubtitleFmt = "%d tính năng đã thay đổi — áp dụng để có hiệu lực"
+    override val homePendingApplyRestartFmt = "Khởi động lại %s"
+    override val homePendingApplyReboot = "Cần khởi động lại thiết bị"
+    override val homePendingApplyRestartAction = "Khởi động lại"
+    override val homePendingApplyRebootAction = "Cách khởi động lại"
     override val cnGmsNeedRebootDialogMsg = "Tính năng này không cần buộc dừng ứng dụng.\n\nPackageManagerService chỉ đọc danh sách feature của SystemConfig đúng 1 lần lúc khởi động. Sau khi bật hoặc tắt công tắc Mở khóa CN GMS, hãy khởi động lại máy 1 lần để có hiệu lực."
 
     override val featAiHistoryTitle = "Tùy chỉnh nút AI (Trung tâm thông báo)"
@@ -4469,6 +4481,12 @@ object EnglishStrings : AppStrings {
     override val actionSoftRebootSubLabel = "Tap here to soft reboot"
     override val actionNeedRebootDialogTitle = "Soft Reboot"
     override val actionSoftRebootJokeMsg = "Open your root manager - top-right corner - choose Soft Reboot. This button is just for fun :))"
+    override val homePendingApplyTitle = "Changes waiting to apply"
+    override val homePendingApplySubtitleFmt = "%d feature(s) changed — apply to take effect"
+    override val homePendingApplyRestartFmt = "Restart %s"
+    override val homePendingApplyReboot = "Device reboot required"
+    override val homePendingApplyRestartAction = "Restart"
+    override val homePendingApplyRebootAction = "How to reboot"
     override val cnGmsNeedRebootDialogMsg = "No app force-stop is needed for this feature.\n\nPackageManagerService reads SystemConfig features once during early boot. After toggling Unlock CN GMS ON or OFF, reboot your device once for changes to take effect."
 
     override val featAiHistoryTitle = "Customize Notification Center AI Button"

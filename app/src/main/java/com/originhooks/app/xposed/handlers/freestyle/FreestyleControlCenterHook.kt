@@ -29,6 +29,7 @@ import android.provider.Settings
 import android.text.TextPaint
 import android.util.Log
 import android.view.InputEvent
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -1485,6 +1486,16 @@ class FreestyleControlCenterHook(
             } else {
                 labelDecors.remove(this)
             }
+            val iw = if (iconW > 0) iconW else nativeW
+            val ih = if (iconH > 0) iconH else nativeH
+            // Scale the tile glyph with the tile so 2x1/2x2 tiles don't keep a tiny
+            // native-size icon stuck in the corner; keep it centered in both axes.
+            val iconScale = min(
+                w.toFloat() / m.cell.coerceAtLeast(1),
+                h.toFloat() / m.cellH.coerceAtLeast(1),
+            ).coerceIn(0.5f, 3f)
+            val scaledW = (iw * iconScale).roundToInt().coerceAtMost(w)
+            val scaledH = (ih * iconScale).roundToInt().coerceAtMost(h)
             if (resized &&
                 lastAppliedW == w &&
                 lastAppliedH == h &&
@@ -1495,6 +1506,16 @@ class FreestyleControlCenterHook(
                     label.tall = tall
                     label.w = w
                     label.h = h
+                }
+                if (iconLp.width != scaledW || iconLp.height != scaledH ||
+                    iconLp.gravity != Gravity.CENTER || iconLp.leftMargin != 0 || iconLp.topMargin != 0
+                ) {
+                    iconLp.width = scaledW
+                    iconLp.height = scaledH
+                    iconLp.gravity = Gravity.CENTER
+                    iconLp.leftMargin = 0
+                    iconLp.topMargin = 0
+                    forceLayoutAll(icon)
                 }
                 return
             }
@@ -1508,13 +1529,11 @@ class FreestyleControlCenterHook(
             bg.layoutParams.height = h
             (bg.layoutParams as? FrameLayout.LayoutParams)?.gravity = 17
 
-            val iw = if (iconW > 0) iconW else nativeW
-            val ih = if (iconH > 0) iconH else nativeH
-            iconLp.width = iw
-            iconLp.height = ih
-            iconLp.gravity = 8388659
-            iconLp.leftMargin = lerp((w - iw) / 2f, (m.cell - iw) / 2f, wide).roundToInt()
-            iconLp.topMargin = lerp((h - ih) / 2f, (m.cellH - ih) / 2f, tall).roundToInt()
+            iconLp.width = scaledW
+            iconLp.height = scaledH
+            iconLp.gravity = Gravity.CENTER
+            iconLp.leftMargin = 0
+            iconLp.topMargin = 0
 
             radius = min(min(w, h) / 2f, cellSide / 2f)
             if (!resized) {

@@ -227,6 +227,12 @@ object RussianStrings : AppStrings {
     override val actionSoftRebootSubLabel = "Нажмите для мягкой перезагрузки"
     override val actionNeedRebootDialogTitle = "Мягкая перезагрузка"
     override val actionSoftRebootJokeMsg = "Откройте root-менеджер — правый верхний угол — выберите «Мягкая перезагрузка». А эта кнопка просто для прикола :))"
+    override val homePendingApplyTitle = "Изменения ждут применения"
+    override val homePendingApplySubtitleFmt = "Изменено функций: %d — примените, чтобы изменения вступили в силу"
+    override val homePendingApplyRestartFmt = "Перезапустить %s"
+    override val homePendingApplyReboot = "Требуется перезагрузка устройства"
+    override val homePendingApplyRestartAction = "Перезапустить"
+    override val homePendingApplyRebootAction = "Как перезагрузить"
     override val cnGmsNeedRebootDialogMsg = "Остановка приложений не требуется.\n\nPackageManagerService читает SystemConfig один раз при старте. После изменения просто перезагрузите смартфон."
 
     override val featAiHistoryTitle = "Настройка кнопки ИИ (Шторка уведомлений)"

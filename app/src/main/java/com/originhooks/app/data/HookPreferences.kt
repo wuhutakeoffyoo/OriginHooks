@@ -33,6 +33,8 @@ object HookPreferences {
     const val KEY_OTA_BLOCK_SPACE_NOTIF = "ota_block_space_notif"
     const val KEY_OTA_BLOCK_DEVICE_NOTIF = "ota_block_device_notif"
     const val KEY_FORCE_STOP_REQUEST = "force_stop_request"
+    private const val KEY_PENDING_APPLY_FEATURE_IDS = "pending_apply_feature_ids"
+    private const val KEY_PENDING_APPLY_BOOT_COUNT = "pending_apply_boot_count"
     const val KEY_DIAG_PROBE_REQUEST = "diag_probe_request"
     const val KEY_POWER_SLIDER_ENABLED = "power_slider_enabled"
     const val KEY_POWER_SLIDER_TEXT = "power_slider_text"
@@ -4426,11 +4428,78 @@ object HookPreferences {
         val feature = FeatureRegistry.findById(featureId)
         if (enabled && feature != null && !isFeatureSupportedOnCurrentOs(feature)) return
         val key = featureEnabledKey(featureId)
-        getLocalMirrorPrefs(context).edit().putBoolean(key, enabled).apply()
-        getRemotePrefs(service)?.edit()?.putBoolean(key, enabled)?.apply()
+        val remote = getRemotePrefs(service)
+        val local = getLocalMirrorPrefs(context)
+        val previous = when {
+            remote != null && remote.contains(key) -> remote.getBoolean(key, false)
+            else -> local.getBoolean(key, false)
+        }
+        local.edit().putBoolean(key, enabled).apply()
+        remote?.edit()?.putBoolean(key, enabled)?.apply()
+        if (previous != enabled) {
+            markFeaturePendingApply(context, featureId)
+        }
         if (featureId == FeatureRegistry.FEATURE_TOUCHDOT_CUSTOM_POINTER) {
             TouchDotStorage.sendReloadBroadcast(context)
         }
+    }
+
+    private fun currentBootCount(context: Context): Int = runCatching {
+        android.provider.Settings.Global.getInt(
+            context.contentResolver,
+            android.provider.Settings.Global.BOOT_COUNT,
+            -1,
+        )
+    }.getOrDefault(-1)
+
+    fun getPendingApplyFeatureIds(context: Context): Set<String> {
+        val prefs = getLocalMirrorPrefs(context)
+        val storedBoot = prefs.getInt(KEY_PENDING_APPLY_BOOT_COUNT, -1)
+        val boot = currentBootCount(context)
+        if (boot >= 0 && storedBoot >= 0 && storedBoot != boot) {
+            prefs.edit()
+                .remove(KEY_PENDING_APPLY_FEATURE_IDS)
+                .remove(KEY_PENDING_APPLY_BOOT_COUNT)
+                .apply()
+            return emptySet()
+        }
+        val raw = prefs.getStringSet(KEY_PENDING_APPLY_FEATURE_IDS, emptySet())?.toSet() ?: emptySet()
+        val valid = raw.filter { FeatureRegistry.findById(it) != null }.toSet()
+        if (valid.size != raw.size) {
+            prefs.edit().putStringSet(KEY_PENDING_APPLY_FEATURE_IDS, valid).apply()
+        }
+        return valid
+    }
+
+    fun markFeaturePendingApply(context: Context, featureId: String) {
+        val prefs = getLocalMirrorPrefs(context)
+        val boot = currentBootCount(context)
+        val storedBoot = prefs.getInt(KEY_PENDING_APPLY_BOOT_COUNT, -1)
+        val base = if (boot >= 0 && storedBoot >= 0 && storedBoot != boot) {
+            emptySet()
+        } else {
+            prefs.getStringSet(KEY_PENDING_APPLY_FEATURE_IDS, emptySet())?.toSet() ?: emptySet()
+        }
+        prefs.edit()
+            .putStringSet(KEY_PENDING_APPLY_FEATURE_IDS, base + featureId)
+            .putInt(KEY_PENDING_APPLY_BOOT_COUNT, boot)
+            .apply()
+    }
+
+    fun clearPendingApplyFeatureIds(context: Context, featureIds: Set<String>) {
+        if (featureIds.isEmpty()) return
+        val prefs = getLocalMirrorPrefs(context)
+        val remaining = (prefs.getStringSet(KEY_PENDING_APPLY_FEATURE_IDS, emptySet())?.toSet() ?: emptySet()) - featureIds
+        val editor = prefs.edit().putStringSet(KEY_PENDING_APPLY_FEATURE_IDS, remaining)
+        if (remaining.isEmpty()) editor.remove(KEY_PENDING_APPLY_BOOT_COUNT)
+        editor.apply()
+    }
+
+    fun clearAllPendingApplyFeatureIds(context: Context) {
+        getLocalMirrorPrefs(context).edit()
+            .remove(KEY_PENDING_APPLY_FEATURE_IDS)
+            .remove(KEY_PENDING_APPLY_BOOT_COUNT)
+            .apply()
     }
 
     fun loadFeatureStates(
