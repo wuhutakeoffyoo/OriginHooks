@@ -253,7 +253,7 @@ object HookPreferences {
     const val KEY_ISLAND_GLOW_SPEED = "island_glow_speed"
     const val KEY_ISLAND_GLOW_EXPANDED = "island_glow_expanded"
 
-    // Lock in the Island (Compact iOS vs Expanded Preview-style)
+    // Lock in the Island (Simple ZeroXWare vs Detailed Preview-style)
     const val KEY_ISLAND_LOCK_STYLE = "island_lock_style"
     const val ISLAND_LOCK_STYLE_COMPACT = "compact"
     const val ISLAND_LOCK_STYLE_EXPANDED = "expanded"

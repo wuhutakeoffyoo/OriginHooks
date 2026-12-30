@@ -278,14 +278,14 @@ fun LockIslandSettingsScreen(
                     ) {
                         val options = listOf(
                             Triple(
-                                HookPreferences.ISLAND_LOCK_STYLE_EXPANDED,
-                                strings.lockIslandStyleExpandedTitle,
-                                strings.lockIslandStyleExpandedDesc,
-                            ),
-                            Triple(
                                 HookPreferences.ISLAND_LOCK_STYLE_COMPACT,
                                 strings.lockIslandStyleCompactTitle,
                                 strings.lockIslandStyleCompactDesc,
+                            ),
+                            Triple(
+                                HookPreferences.ISLAND_LOCK_STYLE_EXPANDED,
+                                strings.lockIslandStyleExpandedTitle,
+                                strings.lockIslandStyleExpandedDesc,
                             ),
                         )
                         options.forEach { (key, title, desc) ->

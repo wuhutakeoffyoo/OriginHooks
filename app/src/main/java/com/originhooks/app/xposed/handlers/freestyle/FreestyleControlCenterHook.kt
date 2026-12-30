@@ -1442,6 +1442,13 @@ class FreestyleControlCenterHook(
         private var lastAppliedH = -1
         private var lastAppliedCellSide = -1
 
+        /** Radius currently drawn by the tile background; used by the editor outline/handles. */
+        fun effectiveRadius(w: Int, h: Int): Float {
+            val half = min(w, h) / 2f
+            val r = if (resized) radius else origFrameRadius
+            return r.coerceIn(0f, half)
+        }
+
         fun enforceLabelHidden() {
             if (vivoLabel != null && vivoLabel.visibility != View.GONE) {
                 vivoLabel.visibility = View.GONE
@@ -2179,18 +2186,54 @@ class FreestyleControlCenterHook(
         return 0f
     }
 
-    private inner class MediaDecor(item: Item) {
+    private inner class MediaDecor(private val item: Item) {
         private val root = item.view
         private val tree = TreeDecor(item.view, item.nativeW, item.nativeH, FsKind.MEDIA)
         private val nativeW = item.nativeW
         private val nativeH = item.nativeH
         private var overlay: FreestyleMediaView? = null
+        private val playerView: View? by lazy {
+            runCatching { findField(root.javaClass, "mCustomView")?.get(root) as? View }.getOrNull()
+                ?: (findByIdName(root, "media_parent")?.parent as? View)
+        }
+        private val mediaClipMethod: Method? by lazy {
+            val pv = playerView ?: return@lazy null
+            runCatching {
+                pv.javaClass.getMethod(
+                    "updateClipPath",
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                )
+            }.getOrNull()
+        }
         private val contentViews: List<View> by lazy {
-            listOfNotNull(findByIdName(root, "rl_top_parent"), findByIdName(root, "rl_bottom_parent"))
+            // OriginOS 5 music tile uses top_parent/bottom_parent; older builds used rl_* names.
+            // Missing the right views left the native player content visible under our overlay
+            // (ghost title/art/controls) when the media tile was resized.
+            listOf(
+                "top_parent",
+                "bottom_parent",
+                "right_corner_container",
+                "rl_top_parent",
+                "rl_bottom_parent",
+            ).mapNotNull { findByIdName(root, it) }.distinct()
+        }
+
+        private fun syncClipPath(w: Int, h: Int) {
+            if (w <= 0 || h <= 0) return
+            // ControlCenterMediaPlayerView keeps its own clip path at the native 2x2 size;
+            // without refreshing it the tile background is clipped to the old square when resized.
+            val r = cornerRadius(item, w.toFloat(), h.toFloat())
+            val pv = playerView
+            runCatching { mediaClipMethod?.invoke(pv, w.toFloat(), h.toFloat(), r) }
+            pv?.invalidate()
+            root.invalidate()
         }
 
         fun apply(w: Int, h: Int, target: FsSize) {
             tree.apply(w, h)
+            syncClipPath(w, h)
             val m = metrics ?: return
             val frac = max(
                 abs(w - m.w(2)).toFloat() / (m.cell + m.gapH).coerceAtLeast(1),
@@ -2224,6 +2267,7 @@ class FreestyleControlCenterHook(
 
         fun restore(detachView: Boolean = true) {
             tree.apply(nativeW, nativeH)
+            syncClipPath(nativeW, nativeH)
             overlay?.visibility = View.GONE
             if (detachView) detachOverlay()
             contentViews.forEach { it.alpha = 1f }
@@ -2437,6 +2481,14 @@ class FreestyleControlCenterHook(
             }
             FsKind.CONNECT, FsKind.MEDIA -> {
                 val r = readClipRadius(item.view)?.takeIf { it < halfMin } ?: (base * 0.36f)
+                min(halfMin, r)
+            }
+            // Match the real tile shape (rounded-square vs radio circle) instead of always
+            // drawing a full-circle editor outline inside rounded-square tiles.
+            FsKind.TILE -> {
+                val r = tileDecors[item.view]?.effectiveRadius(w.roundToInt(), h.roundToInt())
+                    ?: readClipRadius(item.view)
+                    ?: (base * 0.36f)
                 min(halfMin, r)
             }
             else -> min(halfMin, base / 2f)
