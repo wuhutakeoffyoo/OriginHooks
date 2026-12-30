@@ -1164,10 +1164,11 @@ class FreestyleControlCenterHook(
         if (fixed.parent !== container) return
         val topMargin = (fixed.layoutParams as? ViewGroup.MarginLayoutParams)?.topMargin ?: 0
         val editorExtra = if (isEditorOpen()) (96f * container.resources.displayMetrics.density).toInt() else 0
+        val iotH = findConnectCenter(container)?.takeIf { it.visibility == View.VISIBLE }?.measuredHeight ?: 0
         setMeasured(
             container,
             container.measuredWidth,
-            container.paddingTop + topMargin + fixed.measuredHeight + container.paddingBottom + editorExtra,
+            container.paddingTop + topMargin + fixed.measuredHeight + iotH + container.paddingBottom + editorExtra,
         )
     }
 
@@ -1177,6 +1178,24 @@ class FreestyleControlCenterHook(
         val custom = customRef.get() ?: return
         if (fixed.parent !== container || custom.parent !== container) return
         custom.layout(fixed.left, fixed.top, fixed.left + custom.measuredWidth, fixed.top + custom.measuredHeight)
+        // OriginOS 5 positions the connection-center card from the native fixed-grid
+        // height (getMesureHeight()), which ignores our repacked grid height. Keep it
+        // right below the Freestyle grid so it no longer overlaps the tiles.
+        val iot = findConnectCenter(container)
+        if (iot != null && iot.visibility == View.VISIBLE) {
+            val top = fixed.top + fixed.height
+            iot.layout(iot.left, top, iot.left + iot.measuredWidth, top + iot.measuredHeight)
+        }
+    }
+
+    private fun findConnectCenter(container: ViewGroup): View? {
+        for (i in 0 until container.childCount) {
+            val child = container.getChildAt(i)
+            if (child === fixedRef.get() || child === customRef.get()) continue
+            val idName = runCatching { child.resources.getResourceEntryName(child.id) }.getOrNull()
+            if (idName == "connect_center_container") return child
+        }
+        return null
     }
 
     private fun routeToFixed(custom: ViewGroup, x: Float, y: Float): Boolean {
