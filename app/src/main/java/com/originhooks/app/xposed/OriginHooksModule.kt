@@ -1163,8 +1163,13 @@ class OriginHooksModule : XposedModule() {
                 }
 
                 runHookInstall(FeatureRegistry.FEATURE_FREESTYLE_CONTROL_CENTER) { m ->
-                    val fsHook = FreestyleControlCenterHook(m) { ensureRemotePrefs() }
-                    freestyleControlCenterHook = fsHook
+                    val fsHook = freestyleControlCenterHook ?: FreestyleControlCenterHook(m) { ensureRemotePrefs() }
+                        .also { freestyleControlCenterHook = it }
+                    fsHook.installSystemUi(cl)
+                }
+                runHookInstall(FeatureRegistry.FEATURE_IOS26_CONTROL_CENTER) { m ->
+                    val fsHook = freestyleControlCenterHook ?: FreestyleControlCenterHook(m) { ensureRemotePrefs() }
+                        .also { freestyleControlCenterHook = it }
                     fsHook.installSystemUi(cl)
                 }
 
