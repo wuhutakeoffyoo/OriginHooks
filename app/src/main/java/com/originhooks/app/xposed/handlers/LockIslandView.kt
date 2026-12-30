@@ -4,10 +4,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.RectF
 import android.view.View
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -64,7 +63,7 @@ class LockIslandView(context: Context, private val anchor: Anchor) : View(contex
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    private val path = Path()
+    private val lockStroke = Paint(Paint.ANTI_ALIAS_FLAG)
 
     var mode: Mode = Mode.HIDDEN
         private set
@@ -257,7 +256,7 @@ class LockIslandView(context: Context, private val anchor: Anchor) : View(contex
                 val t = (now - shakeStart) / 1.0e9f
                 (4f * u) * sin(t * 31.41592653589793).toFloat() * exp(-t / 0.25).toFloat()
             } else 0f
-            val lockX = cx + offset + shake
+            val lockX = cx + (w / 2f) * (1f - grow.coerceIn(0f, 1f)) + offset * grow.coerceIn(0f, 1f) + shake
             drawLock(canvas, lockX, centerY, ((7f * grow) + 10f) * u * scale, contentAlpha)
 
             val ringValue = ringSpring.value.coerceIn(0f, 1f)
@@ -281,42 +280,49 @@ class LockIslandView(context: Context, private val anchor: Anchor) : View(contex
     }
 
     private fun drawLock(canvas: Canvas, x: Float, y: Float, size: Float, alpha: Float) {
+        if (!size.isFinite() || size <= 0f || !alpha.isFinite()) return
+        val a = (255f * alpha.coerceIn(0f, 1f)).toInt()
+        val rawOpen = openSpring.value
+        val openValue = if (rawOpen.isFinite()) rawOpen.coerceIn(0f, 1f) else 0f
         val bodyWidth = 0.91f * size
         val centerY = y + (size / 2f)
         val bodyTop = centerY - (0.55f * size)
-        val shackleRadius = 0.24f * size
-        val openValue = openSpring.value
-        val cosOpen = cos(openValue.coerceIn(0f, 1.08f).toDouble() * Math.PI).toFloat()
-        val left = x + shackleRadius
-        val shackleTop = (bodyTop - (0.15f * size)) - ((0.16f * size) * openValue)
-        val lineEndY = (0.08f * size) + bodyTop
-
-        stroke.color = GLYPH
-        val a = (255f * alpha).toInt()
-        stroke.alpha = a
-        stroke.strokeWidth = 0.145f * size
-        path.reset()
-        path.moveTo(left, lineEndY)
-        path.lineTo(left, shackleTop)
-        for (i in 1 until 15) {
-            val angle = (i * Math.PI.toFloat()) / 14f
-            path.lineTo(
-                (((x + (cos(angle) * shackleRadius)) - left) * cosOpen) + left,
-                shackleTop - (sin(angle) * shackleRadius),
-            )
-        }
-        val rightEnd = left + (((x - shackleRadius) - left) * cosOpen)
         val corner = 0.12f * size
-        path.lineTo(
-            rightEnd,
-            lineEndY + (((shackleTop + corner) - lineEndY) * openValue.coerceIn(0f, 1f)),
-        )
-        canvas.drawPath(path, stroke)
+        val shackleRadius = 0.26f * size
+        val shackleCenterY = bodyTop - (0.10f * size) - (0.10f * size * openValue)
+        val lineEndY = bodyTop + (0.06f * size)
+        val shift = 0.10f * size * openValue
 
-        fill.color = GLYPH
-        fill.alpha = a
+        val sp = lockStroke
+        sp.style = Paint.Style.STROKE
+        sp.strokeCap = Paint.Cap.ROUND
+        sp.strokeJoin = Paint.Join.ROUND
+        sp.color = GLYPH
+        sp.alpha = a
+        sp.strokeWidth = 0.15f * size
+        val archLeft = x - shackleRadius + shift
+        val archRight = x + shackleRadius + shift
+        canvas.drawArc(
+            archLeft,
+            shackleCenterY - shackleRadius,
+            archRight,
+            shackleCenterY + shackleRadius,
+            180f,
+            180f,
+            false,
+            sp,
+        )
+        canvas.drawLine(archLeft, shackleCenterY, archLeft, lineEndY, sp)
+        if (openValue < 0.02f) {
+            canvas.drawLine(archRight, shackleCenterY, archRight, lineEndY, sp)
+        }
+
+        val bp = fill
+        bp.style = Paint.Style.FILL
+        bp.color = GLYPH
+        bp.alpha = a
         val halfWidth = bodyWidth / 2f
-        canvas.drawRoundRect(x - halfWidth, bodyTop, x + halfWidth, centerY, corner, corner, fill)
+        canvas.drawRoundRect(x - halfWidth, bodyTop, x + halfWidth, centerY, corner, corner, bp)
     }
 
     private fun drawRing(

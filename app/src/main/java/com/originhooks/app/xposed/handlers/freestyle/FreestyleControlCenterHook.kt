@@ -655,7 +655,7 @@ class FreestyleControlCenterHook(
                             val res = chain.proceed()
                             if (!cleanedUp) {
                                 val fl = chain.thisObject as? FrameLayout
-                                if (fl != null && fl.javaClass === scrollContainerClass) {
+                                if (fl != null && isScrollHost(fl)) {
                                     runCatching { afterScrollMeasure(fl) }
                                 }
                             }
@@ -670,7 +670,7 @@ class FreestyleControlCenterHook(
                             val res = chain.proceed()
                             if (!cleanedUp) {
                                 val fl = chain.thisObject as? FrameLayout
-                                if (fl != null && fl.javaClass === scrollContainerClass) {
+                                if (fl != null && isScrollHost(fl)) {
                                     runCatching { afterScrollLayout(fl) }
                                 }
                             }
@@ -748,9 +748,60 @@ class FreestyleControlCenterHook(
         if (panelRef.get() == null) {
             val panel = runCatching {
                 findField(vg.javaClass, "mVivoSuperQSPanel")?.get(vg) as? ViewGroup
-            }.getOrNull()
+            }.getOrNull() ?: findAncestorPanel(vg)
             if (panel != null) panelRef = WeakReference(panel)
         }
+        // OS5 wraps the grids in a plain FrameLayout(id=scroll_container) inside
+        // VivoPanelTileLayoutScrollerView instead of the OS6/7
+        // VivoSuperQSPanelScrollContainer. Detect the real host dynamically.
+        if (scrollContainerClass == null) {
+            val parent = vg.parent as? View
+            if (parent != null && (parent.javaClass.name.contains("ScrollContainer") ||
+                    parent.javaClass.name.contains("ScrollerView"))
+            ) {
+                scrollContainerClass = parent.javaClass
+            }
+        }
+    }
+
+    private fun findAncestorPanel(vg: View): ViewGroup? {
+        var p = vg.parent
+        while (p is View) {
+            if (p.javaClass.name == PANEL || runCatching {
+                    p.resources.getResourceEntryName(p.id)
+                }.getOrNull() == "vivo_quick_settings_panel"
+            ) {
+                return p as? ViewGroup
+            }
+            p = p.parent
+        }
+        return null
+    }
+
+    private fun isQsScrollParent(p: View): Boolean {
+        if (scrollContainerClass?.isInstance(p) == true) return true
+        val cls = p.javaClass.name
+        if (cls.contains("ScrollContainer") || cls.contains("ScrollerView")) return true
+        val idName = runCatching { p.resources.getResourceEntryName(p.id) }.getOrNull()
+        if (idName == "scroll_container") return true
+        var cur: Any? = p.parent
+        while (cur is View) {
+            val n = cur.javaClass.name
+            if (n == PANEL || n.contains("TileLayoutScrollerView") ||
+                n.contains("QSPanelScrollContainer")
+            ) {
+                return true
+            }
+            cur = cur.parent
+        }
+        return false
+    }
+
+    private fun isScrollHost(fl: FrameLayout): Boolean {
+        if (scrollContainerClass?.isInstance(fl) == true) return true
+        val fixed = fixedRef.get() ?: return false
+        val custom = customRef.get() ?: return false
+        return fixed.parent === fl && custom.parent === fl
     }
 
     internal fun isActive(): Boolean {
@@ -758,8 +809,9 @@ class FreestyleControlCenterHook(
         val custom = customRef.get() ?: return false
         if (!enabled || layout == null) return false
         if (fixed.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) return false
-        val p = fixed.parent ?: return false
-        return p === custom.parent && scrollContainerClass?.isInstance(p) == true
+        val p = fixed.parent as? View ?: return false
+        if (p !== custom.parent) return false
+        return isQsScrollParent(p)
     }
 
     private fun handleInactiveTransition() {
