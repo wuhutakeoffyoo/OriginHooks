@@ -123,7 +123,7 @@ internal fun originSceneFor(featureId: String): OriginScene? = when (featureId) 
     "yandex_maps_island" -> OriginScene.YandexMapsIsland
     "google_feed" -> OriginScene.GoogleFeed
     "aosp_volume_panel" -> OriginScene.AospVolumePanel
-    "aosp_power_menu" -> OriginScene.AospPowerMenu
+    "aosp_power_menu" -> OriginScene.PowerMenuPlus
     "island_lock" -> OriginScene.IslandLock
     "system_font" -> OriginScene.SystemFont
     "power_menu_plus" -> OriginScene.PowerMenuPlus

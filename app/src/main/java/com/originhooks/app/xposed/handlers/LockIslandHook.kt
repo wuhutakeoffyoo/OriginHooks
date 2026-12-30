@@ -77,6 +77,7 @@ class LockIslandHook(
     @Volatile private var windowShown: Boolean = false
     @Volatile private var registeredReceiver: BroadcastReceiver? = null
     private val started = AtomicBoolean(false)
+    private var startRetryAttempts = 0
     private val receiverRegistered = AtomicBoolean(false)
     private val installedSystemUi = AtomicBoolean(false)
     private val installedPluginLoaders = Collections.synchronizedSet(
@@ -155,6 +156,10 @@ class LockIslandHook(
 
     private fun refreshAfterScreenOn() {
         if (cleanedUp || !enabled) return
+        if (!started.get() || power == null) {
+            ensureStartedWithRetry()
+            return
+        }
         // PowerManager.isInteractive can still be false shortly after ACTION_SCREEN_ON.
         val pm = power ?: return
         if (!pm.isInteractive) {
@@ -241,13 +246,7 @@ class LockIslandHook(
             ownsWindow = true
             module.log(Log.INFO, TAG, "LockIsland SystemUI hook installed ($hooked hooks)")
             val ctx = resolveCurrentApp()
-            postMain {
-                if (ctx != null) {
-                    start(ctx)
-                    syncShowingFromKeyguard(ctx)
-                    update()
-                }
-            }
+            postMain { ensureStartedWithRetry(ctx) }
         } else {
             installedSystemUi.set(false)
         }
@@ -390,9 +389,7 @@ class LockIslandHook(
                 if (!value) {
                     hideNow()
                 } else {
-                    start(null)
-                    syncShowingFromKeyguard(null)
-                    update()
+                    ensureStartedWithRetry()
                 }
             } else if (enabled) {
                 update()
@@ -437,6 +434,7 @@ class LockIslandHook(
                 runCatching { app?.unregisterReceiver(oldReceiver) }
             }
             started.set(false)
+            startRetryAttempts = 0
             installedSystemUi.set(false)
             installedPluginLoaders.clear()
             hookedFaceTypes.clear()
@@ -548,6 +546,59 @@ class LockIslandHook(
         unlockHoldMs = readUnlockHoldMs()
         registerReceiver(ctx)
         return enabled
+    }
+
+    private fun tryStart(context: Context?): Boolean {
+        if (cleanedUp) return false
+        if (started.get()) return true
+        val ctx = context ?: resolveCurrentApp() ?: return false
+        start(ctx)
+        return started.get()
+    }
+
+    private val startRetry: Runnable = Runnable {
+        if (cleanedUp || started.get()) {
+            startRetryAttempts = 0
+            return@Runnable
+        }
+        if (tryStart(resolveCurrentApp())) {
+            startRetryAttempts = 0
+            if (enabled) {
+                syncShowingFromKeyguard(app)
+                update()
+            }
+            return@Runnable
+        }
+        startRetryAttempts++
+        if (startRetryAttempts < MAX_START_RETRIES) {
+            mainHandler.postDelayed(startRetry, START_RETRY_MS)
+        } else {
+            module.log(Log.WARN, TAG, "START_RETRY_EXHAUSTED attempts=$startRetryAttempts")
+            startRetryAttempts = 0
+        }
+    }
+
+    private fun ensureStartedWithRetry(context: Context? = null) {
+        if (cleanedUp) return
+        if (started.get()) {
+            if (enabled) {
+                syncShowingFromKeyguard(app)
+                update()
+            }
+            return
+        }
+        if (tryStart(context)) {
+            startRetryAttempts = 0
+            mainHandler.removeCallbacks(startRetry)
+            if (enabled) {
+                syncShowingFromKeyguard(app)
+                update()
+            }
+            return
+        }
+        startRetryAttempts = 0
+        mainHandler.removeCallbacks(startRetry)
+        mainHandler.postDelayed(startRetry, START_RETRY_MS)
     }
 
     private fun registerReceiver(context: Context) {
@@ -975,5 +1026,7 @@ class LockIslandHook(
         private const val DEFAULT_UNLOCKED_HOLD_MS = 3000L
         private const val DEFAULT_UNLOCK_HOLD_MS = 3000L
         private const val HARD_HIDE_FALLBACK_MS = 950L
+        private const val START_RETRY_MS = 500L
+        private const val MAX_START_RETRIES = 20
     }
 }

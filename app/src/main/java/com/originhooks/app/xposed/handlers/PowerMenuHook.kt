@@ -39,7 +39,9 @@ class PowerMenuHook(
     private val hookedClasses = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>()))
 
     private fun isEnabled(): Boolean = runCatching {
-        prefsProvider()?.getBoolean(enabledKey, false) == true
+        val prefs = prefsProvider()
+        HookPreferences.isPowerMenuFeatureEnabled(prefs) &&
+            HookPreferences.resolvePowerMenuStyle(prefs) == HookPreferences.POWER_MENU_STYLE_PLUS
     }.getOrDefault(false)
 
     private fun isSliderEnabled(): Boolean = runCatching {
@@ -74,6 +76,16 @@ class PowerMenuHook(
             Class.forName(TARGET_DIALOG_CLASS, false, classLoader)
         }.getOrNull() ?: return
         hookShutdownDialog(dialogCls)
+    }
+
+    fun onRemotePrefsChanged(key: String?) {
+        if (key == null || key == enabledKey || key == HookPreferences.KEY_POWER_MENU_STYLE) {
+            module.log(Log.INFO, TAG, "Power menu config updated (enabled=${isEnabled()})")
+        }
+    }
+
+    fun cleanupForHotReload() {
+        hookedClasses.clear()
     }
 
     private fun hookShutdownDialog(cls: Class<*>) {
@@ -441,7 +453,9 @@ class SoftRebootFrameworkHook(
     private var receiver: BroadcastReceiver? = null
 
     private fun isEnabled(): Boolean = runCatching {
-        prefsProvider()?.getBoolean(enabledKey, false) == true
+        val prefs = prefsProvider()
+        HookPreferences.isPowerMenuFeatureEnabled(prefs) &&
+            HookPreferences.resolvePowerMenuStyle(prefs) == HookPreferences.POWER_MENU_STYLE_PLUS
     }.getOrDefault(false)
 
     fun install(classLoader: ClassLoader) {
@@ -526,6 +540,12 @@ class SoftRebootFrameworkHook(
             receiver = rx
             registeredContext = context
             module.log(Log.INFO, TAG, "Registered ACTION_SOFT_REBOOT receiver in system_server")
+        }
+    }
+
+    fun onRemotePrefsChanged(key: String?) {
+        if (key == null || key == enabledKey || key == HookPreferences.KEY_POWER_MENU_STYLE) {
+            tryRegister(resolveFrameworkContext())
         }
     }
 

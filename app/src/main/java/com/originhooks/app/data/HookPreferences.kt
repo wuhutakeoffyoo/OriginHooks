@@ -38,6 +38,9 @@ object HookPreferences {
     const val KEY_DIAG_PROBE_REQUEST = "diag_probe_request"
     const val KEY_POWER_SLIDER_ENABLED = "power_slider_enabled"
     const val KEY_POWER_SLIDER_TEXT = "power_slider_text"
+    const val KEY_POWER_MENU_STYLE = "power_menu_style"
+    const val POWER_MENU_STYLE_PLUS = "plus"
+    const val POWER_MENU_STYLE_AOSP = "aosp"
     const val DEFAULT_POWER_SLIDER_TEXT = "Soft Reboot"
     const val KEY_POWER_SLIDER_BELOW_REBOOT = "power_slider_below_reboot"
     const val KEY_POWER_SPACING_ENABLED = "power_spacing_enabled"
@@ -730,6 +733,32 @@ object HookPreferences {
     const val KEY_GAMECUBE_UNLOCK_MAX_TOUCH_RATE = "gamecube_unlock_max_touch_rate"
 
     fun featureEnabledKey(featureId: String): String = "feature_$featureId"
+
+    /**
+     * Merged Power Menu feature: legacy users who only had the stand-alone AOSP Power Menu
+     * feature enabled keep working seamlessly (feature stays active and style resolves to AOSP
+     * until an explicit style is chosen in the merged settings screen).
+     */
+    fun isPowerMenuFeatureEnabled(prefs: SharedPreferences?): Boolean {
+        if (prefs == null) return false
+        val merged = runCatching {
+            prefs.getBoolean(featureEnabledKey(FeatureRegistry.FEATURE_POWER_MENU_PLUS), false)
+        }.getOrDefault(false)
+        if (merged) return true
+        return runCatching {
+            prefs.getBoolean(featureEnabledKey(FeatureRegistry.FEATURE_AOSP_POWER_MENU), false)
+        }.getOrDefault(false)
+    }
+
+    fun resolvePowerMenuStyle(prefs: SharedPreferences?): String {
+        if (prefs == null) return POWER_MENU_STYLE_PLUS
+        val explicit = runCatching { prefs.getString(KEY_POWER_MENU_STYLE, null) }.getOrNull()
+        if (explicit == POWER_MENU_STYLE_AOSP || explicit == POWER_MENU_STYLE_PLUS) return explicit
+        val legacyAosp = runCatching {
+            prefs.getBoolean(featureEnabledKey(FeatureRegistry.FEATURE_AOSP_POWER_MENU), false)
+        }.getOrDefault(false)
+        return if (legacyAosp) POWER_MENU_STYLE_AOSP else POWER_MENU_STYLE_PLUS
+    }
 
     fun getLocalMirrorPrefs(context: Context): SharedPreferences =
         context.getSharedPreferences(LOCAL_MIRROR_PREFS_NAME, Context.MODE_PRIVATE)
@@ -2864,6 +2893,25 @@ object HookPreferences {
         }
     }
 
+    fun getPowerMenuStyle(context: Context, service: XposedService?): String {
+        val remote = getRemotePrefs(service)
+        val local = getLocalMirrorPrefs(context)
+        if (remote != null && remote.contains(KEY_POWER_MENU_STYLE)) {
+            return resolvePowerMenuStyle(remote)
+        }
+        val localStyle = local.getString(KEY_POWER_MENU_STYLE, null)
+        if (localStyle == POWER_MENU_STYLE_AOSP || localStyle == POWER_MENU_STYLE_PLUS) {
+            return resolvePowerMenuStyle(local)
+        }
+        return resolvePowerMenuStyle(remote ?: local)
+    }
+
+    fun setPowerMenuStyle(context: Context, service: XposedService?, style: String) {
+        val clean = if (style == POWER_MENU_STYLE_AOSP) POWER_MENU_STYLE_AOSP else POWER_MENU_STYLE_PLUS
+        getLocalMirrorPrefs(context).edit().putString(KEY_POWER_MENU_STYLE, clean).apply()
+        getRemotePrefs(service)?.edit()?.putString(KEY_POWER_MENU_STYLE, clean)?.apply()
+    }
+
     fun isPowerSliderEnabled(context: Context, service: XposedService?): Boolean =
         readBoolPref(context, service, KEY_POWER_SLIDER_ENABLED, true)
 
@@ -3180,9 +3228,22 @@ object HookPreferences {
     fun isFeatureEnabled(context: Context, service: XposedService?, featureId: String): Boolean {
         val key = featureEnabledKey(featureId)
         val remote = getRemotePrefs(service)
+        val local = getLocalMirrorPrefs(context)
+        if (featureId == FeatureRegistry.FEATURE_POWER_MENU_PLUS) {
+            val merged = when {
+                remote != null && remote.contains(key) -> remote.getBoolean(key, false)
+                else -> local.getBoolean(key, false)
+            }
+            if (merged) return true
+            val legacyKey = featureEnabledKey(FeatureRegistry.FEATURE_AOSP_POWER_MENU)
+            return when {
+                remote != null && remote.contains(legacyKey) -> remote.getBoolean(legacyKey, false)
+                else -> local.getBoolean(legacyKey, false)
+            }
+        }
         return when {
             remote != null && remote.contains(key) -> remote.getBoolean(key, false)
-            else -> getLocalMirrorPrefs(context).getBoolean(key, false)
+            else -> local.getBoolean(key, false)
         }
     }
 
@@ -4445,6 +4506,11 @@ object HookPreferences {
         }
         local.edit().putBoolean(key, enabled).apply()
         remote?.edit()?.putBoolean(key, enabled)?.apply()
+        if (featureId == FeatureRegistry.FEATURE_POWER_MENU_PLUS && !enabled) {
+            val legacyKey = featureEnabledKey(FeatureRegistry.FEATURE_AOSP_POWER_MENU)
+            local.edit().putBoolean(legacyKey, false).apply()
+            remote?.edit()?.putBoolean(legacyKey, false)?.apply()
+        }
         if (previous != enabled) {
             markFeaturePendingApply(context, featureId)
         }
@@ -4522,12 +4588,13 @@ object HookPreferences {
             val ready = isFeatureHookReady(service, feature)
             val osSupported = isFeatureSupportedOnCurrentOs(feature)
             val key = featureEnabledKey(feature.id)
-            val savedEnabled = when {
-                remotePrefs != null && remotePrefs.contains(key) ->
-                    remotePrefs.getBoolean(key, feature.defaultEnabled)
-                else ->
-                    localPrefs.getBoolean(key, feature.defaultEnabled)
-            }
+            val savedEnabled = readFeatureSavedEnabled(
+                feature.id,
+                feature.defaultEnabled,
+                key,
+                remotePrefs,
+                localPrefs,
+            )
             FeatureRuntimeState(
                 feature = feature,
                 isHookConfirmed = ready,
@@ -4540,6 +4607,29 @@ object HookPreferences {
                     else -> null
                 },
             )
+        }
+    }
+
+    fun readFeatureSavedEnabled(
+        featureId: String,
+        defaultEnabled: Boolean,
+        key: String,
+        remotePrefs: SharedPreferences?,
+        localPrefs: SharedPreferences,
+    ): Boolean {
+        val merged = when {
+            remotePrefs != null && remotePrefs.contains(key) ->
+                remotePrefs.getBoolean(key, defaultEnabled)
+            else ->
+                localPrefs.getBoolean(key, defaultEnabled)
+        }
+        if (merged || featureId != FeatureRegistry.FEATURE_POWER_MENU_PLUS) return merged
+        val legacyKey = featureEnabledKey(FeatureRegistry.FEATURE_AOSP_POWER_MENU)
+        return when {
+            remotePrefs != null && remotePrefs.contains(legacyKey) ->
+                remotePrefs.getBoolean(legacyKey, false)
+            else ->
+                localPrefs.getBoolean(legacyKey, false)
         }
     }
 }

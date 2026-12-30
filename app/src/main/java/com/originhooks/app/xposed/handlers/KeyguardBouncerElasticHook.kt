@@ -15,6 +15,10 @@ import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Field
 import java.util.Collections
 import java.util.WeakHashMap
+import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.query.FindClass
+import org.luckypray.dexkit.query.enums.StringMatchType
+import org.luckypray.dexkit.query.matchers.ClassMatcher
 
 /**
  * OriginOS 7-style Elastic PIN & Pattern Keyguard Bouncer animations (`com.android.systemui`,
@@ -47,6 +51,7 @@ class KeyguardBouncerElasticHook(
     private val lastAppearMsByView: MutableMap<View, Long> =
         Collections.synchronizedMap(WeakHashMap())
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var dexKitAttempted: Boolean = false
 
     @SuppressLint("PrivateApi")
     fun install(classLoader: ClassLoader) {
@@ -56,22 +61,42 @@ class KeyguardBouncerElasticHook(
             true
         }.getOrDefault(false)
 
+        val discovered = discoverBouncerClasses(classLoader)
+        val numPadNames = LinkedHashSet<String>().apply {
+            addAll(NUMPAD_KEY_CLASSES)
+            addAll(discovered.filter { it.contains("NumPadKey") && !it.contains("SimPin") })
+        }
+        val pinNames = LinkedHashSet<String>().apply {
+            addAll(VIVO_PIN_VIEW_CLASSES)
+            addAll(discovered.filter {
+                it.contains("PinView") && !it.contains("SimPin") && !it.contains("\$")
+            })
+        }
+        val patternNames = LinkedHashSet<String>().apply {
+            addAll(PATTERN_CONTAINER_CLASSES)
+            addAll(discovered.filter { it.contains("PatternView") && !it.contains("\$") })
+        }
+        val lockPatternNames = LinkedHashSet<String>().apply {
+            addAll(LOCK_PATTERN_VIEW_CLASSES)
+            addAll(discovered.filter { it.contains("LockPatternView") && !it.contains("\$") })
+        }
+
         var hooked = 0
         // Tactile key press on VivoNumPadKey (OS 6/7 + OS 5) & AOSP NumPadKey
-        for (clsName in NUMPAD_KEY_CLASSES) {
+        for (clsName in numPadNames) {
             hooked += hookNumPadKey(classLoader, clsName)
         }
         // Layered PIN bouncer appear (OS 6/7 + OS 5 + AOSP)
-        for (clsName in VIVO_PIN_VIEW_CLASSES) {
+        for (clsName in pinNames) {
             hooked += hookVivoPinAppear(classLoader, clsName)
         }
         hooked += hookAospPinAppear(classLoader)
 
         // Elastic Pattern bouncer appear & touch bounce (OS 6/7 + OS 5 + AOSP)
-        for (clsName in PATTERN_CONTAINER_CLASSES) {
+        for (clsName in patternNames) {
             hooked += hookPatternAppear(classLoader, clsName)
         }
-        for (clsName in LOCK_PATTERN_VIEW_CLASSES) {
+        for (clsName in lockPatternNames) {
             hooked += hookLockPatternTouch(classLoader, clsName)
         }
 
@@ -79,9 +104,62 @@ class KeyguardBouncerElasticHook(
             module.log(
                 Log.INFO,
                 TAG,
-                "Installed Keyguard Elastic Bouncer ($hooked hooks, nativeOs7=$hasNativeOs7BouncerAnim)",
+                "Installed Keyguard Elastic Bouncer ($hooked hooks, nativeOs7=$hasNativeOs7BouncerAnim, " +
+                    "discovered=${discovered.size})",
             )
         }
+    }
+
+    private fun discoverBouncerClasses(cl: ClassLoader): List<String> {
+        if (!dexKitAttempted) {
+            dexKitAttempted = true
+            runCatching { System.loadLibrary("dexkit") }
+        }
+        val bridge = openDexKitBridge(cl) ?: return emptyList()
+        return runCatching {
+            bridge.use { b ->
+                val names = LinkedHashSet<String>()
+                for (keyword in listOf("NumPadKey", "PinView", "PatternView")) {
+                    val found = b.findClass(
+                        FindClass.create().matcher(
+                            ClassMatcher.create().className(keyword, StringMatchType.Contains, false),
+                        ),
+                    )
+                    for (cd in found) {
+                        val name = cd.name
+                        if (name.contains("\$")) continue
+                        if (name.startsWith("com.android.keyguard.") ||
+                            name.startsWith("com.vivo.keyguard.") ||
+                            name.contains(".keyguard.")
+                        ) {
+                            names.add(name)
+                        }
+                    }
+                }
+                names.toList()
+            }
+        }.getOrElse { err ->
+            module.log(Log.WARN, TAG, "DEXKIT_DISCOVERY_ERROR ${err.message}")
+            emptyList()
+        }
+    }
+
+    private fun openDexKitBridge(cl: ClassLoader): DexKitBridge? {
+        runCatching {
+            val baseDexCls = Class.forName("dalvik.system.BaseDexClassLoader")
+            if (baseDexCls.isInstance(cl)) {
+                return DexKitBridge.create(cl, true)
+            }
+        }
+        val apkPath = runCatching {
+            val at = Class.forName("android.app.ActivityThread")
+            val app = at.getMethod("currentApplication").invoke(null) as? android.content.Context
+            app?.applicationInfo?.sourceDir
+        }.getOrNull()
+        if (!apkPath.isNullOrBlank()) {
+            return runCatching { DexKitBridge.create(apkPath) }.getOrNull()
+        }
+        return null
     }
 
     fun cleanupForHotReload() {
@@ -147,7 +225,7 @@ class KeyguardBouncerElasticHook(
         val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: return 0
         if (!hookedClasses.add(cls)) return 0
         var hooked = 0
-        val onTouch = cls.declaredMethods.firstOrNull {
+        val onTouch = findMethodInHierarchy(cls) {
             it.name == "onTouchEvent" && it.parameterCount == 1
         }
         if (onTouch != null) {
@@ -180,7 +258,7 @@ class KeyguardBouncerElasticHook(
         // OS 6/7 VivoNumPadKey.updateBackground(boolean) is also invoked when VivoGlobalHotAreaLayout
         // forwards touches directly, ensuring tactile bounce always triggers while ignoring init/reset
         // updateBackground(false) calls that would otherwise cancel the layered appear animation.
-        val updateBg = cls.declaredMethods.firstOrNull {
+        val updateBg = findMethodInHierarchy(cls) {
             it.name == "updateBackground" && it.parameterCount == 1 &&
                 it.parameterTypes[0] == Boolean::class.javaPrimitiveType
         }
@@ -207,6 +285,31 @@ class KeyguardBouncerElasticHook(
                 hooked++
             }
         }
+        // Direct press helpers used by forwarded-touch layouts (notably OS 5 VivoGlobalNumPadKey
+        // and OS 7 global/bouncer variants) that do not always go through onTouchEvent.
+        for (helperName in listOf("numPressedDown", "numPressedUp", "performClickForDown", "performClickForUp")) {
+            val helper = findMethodInHierarchy(cls) {
+                it.name == helperName && it.parameterCount == 1
+            } ?: continue
+            runCatching {
+                helper.isAccessible = true
+                module.hook(helper)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept { chain ->
+                        val view = chain.thisObject as? View
+                        val pressed = helperName.contains("Down")
+                        if (view != null && enabled && keyPressEnabled) {
+                            if (pressed) {
+                                if (pressedKeys.add(view)) animateKeyPressDown(view)
+                            } else if (pressedKeys.remove(view)) {
+                                animateKeyPressUp(view)
+                            }
+                        }
+                        chain.proceed()
+                    }
+                hooked++
+            }
+        }
         return hooked
     }
 
@@ -214,14 +317,20 @@ class KeyguardBouncerElasticHook(
         val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: return 0
         if (!hookedClasses.add(cls)) return 0
         val keyFields = Array(10) { d -> findField(cls, "mKey$d") }
-        if (keyFields.any { it == null }) return 0
-        val nonNullKeys = keyFields.map { it!! }.toTypedArray()
+        val resolvedKeys = keyFields.filterNotNull().ifEmpty {
+            findFallbackKeyFields(cls)
+        }
+        val hasAppearHookTarget = cls.declaredMethods.any {
+            it.name == "onResume" || it.name == "startAppearAnimation"
+        }
+        if (resolvedKeys.isEmpty() && !hasAppearHookTarget) return 0
+        val nonNullKeys = resolvedKeys.toTypedArray()
         val isOnResumeField = findField(cls, "mIsOnResume")
         var hooked = 0
 
         for (m in cls.declaredMethods) {
             when {
-                m.name == "onResume" && m.parameterCount == 1 -> {
+                m.name == "onResume" && m.parameterCount <= 1 -> {
                     m.isAccessible = true
                     runCatching {
                         module.hook(m)
@@ -232,9 +341,7 @@ class KeyguardBouncerElasticHook(
                                     isOnResumeField?.getBoolean(pinView) == true
                                 }.getOrDefault(false)
                                 val res = chain.proceed()
-                                if (pinView != null && enabled && appearAnimEnabled &&
-                                    !hasNativeOs7BouncerAnim && !wasResumed
-                                ) {
+                                if (pinView != null && enabled && appearAnimEnabled && !wasResumed) {
                                     if (pinView.isShown) {
                                         triggerVivoPinAppearDebounced(pinView, nonNullKeys)
                                     } else {
@@ -250,7 +357,7 @@ class KeyguardBouncerElasticHook(
                         hooked++
                     }
                 }
-                m.name == "startAppearAnimation" && m.parameterCount == 0 -> {
+                m.name == "startAppearAnimation" && m.parameterCount <= 1 -> {
                     m.isAccessible = true
                     runCatching {
                         module.hook(m)
@@ -258,7 +365,7 @@ class KeyguardBouncerElasticHook(
                             .intercept { chain ->
                                 val res = chain.proceed()
                                 val pinView = chain.thisObject as? View
-                                if (pinView != null && enabled && appearAnimEnabled && !hasNativeOs7BouncerAnim) {
+                                if (pinView != null && enabled && appearAnimEnabled) {
                                     triggerVivoPinAppearDebounced(pinView, nonNullKeys)
                                 }
                                 res
@@ -286,6 +393,23 @@ class KeyguardBouncerElasticHook(
         return hooked
     }
 
+    private fun findFallbackKeyFields(cls: Class<*>): List<Field> {
+        val found = ArrayList<Pair<Int, Field>>()
+        var cur: Class<*>? = cls
+        while (cur != null && cur != View::class.java) {
+            for (f in cur.declaredFields) {
+                val m = Regex("(?i)^m?Key_?([0-9])$").matchEntire(f.name) ?: continue
+                val digit = m.groupValues[1].toIntOrNull() ?: continue
+                if (f.type == View::class.java || View::class.java.isAssignableFrom(f.type)) {
+                    runCatching { f.isAccessible = true }
+                    found.add(digit to f)
+                }
+            }
+            cur = cur.superclass
+        }
+        return found.distinctBy { it.first }.sortedBy { it.first }.map { it.second }
+    }
+
     private fun hookAospPinAppear(cl: ClassLoader): Int {
         val cls = runCatching {
             Class.forName("com.android.keyguard.KeyguardPINView", false, cl)
@@ -301,7 +425,7 @@ class KeyguardBouncerElasticHook(
                 .intercept { chain ->
                     val res = chain.proceed()
                     val vg = chain.thisObject as? ViewGroup
-                    if (vg != null && enabled && appearAnimEnabled && !hasNativeOs7BouncerAnim) {
+                    if (vg != null && enabled && appearAnimEnabled) {
                         animateGenericLayeredAppear(vg)
                     }
                     res
@@ -326,7 +450,7 @@ class KeyguardBouncerElasticHook(
                             .intercept { chain ->
                                 val res = chain.proceed()
                                 val v = chain.thisObject as? View
-                                if (v != null && enabled && appearAnimEnabled && !hasNativeOs7BouncerAnim) {
+                                if (v != null && enabled && appearAnimEnabled) {
                                     animatePatternSpringIn(v)
                                 }
                                 res
@@ -430,6 +554,9 @@ class KeyguardBouncerElasticHook(
         for (f in keyFields) {
             val k = runCatching { f.get(pinView) as? View }.getOrNull() ?: continue
             keys.add(k)
+        }
+        if (keys.isEmpty()) {
+            collectDescendantKeys(pinView, keys, 0)
         }
         if (keys.isEmpty()) return
 
@@ -603,6 +730,34 @@ class KeyguardBouncerElasticHook(
         return null
     }
 
+    private fun findMethodInHierarchy(
+        cls: Class<*>,
+        predicate: (java.lang.reflect.Method) -> Boolean,
+    ): java.lang.reflect.Method? {
+        var cur: Class<*>? = cls
+        while (cur != null && cur != Any::class.java && !cur.name.startsWith("android.") &&
+            !cur.name.startsWith("java.")
+        ) {
+            cur.declaredMethods.firstOrNull(predicate)?.let { return it }
+            cur = cur.superclass
+        }
+        return null
+    }
+
+    private fun collectDescendantKeys(root: View, out: MutableList<View>, depth: Int) {
+        if (root !is ViewGroup || depth > 6) return
+        for (i in 0 until root.childCount) {
+            if (out.size >= 12) return
+            val child = root.getChildAt(i) ?: continue
+            val name = child.javaClass.simpleName
+            when {
+                child is ViewGroup && (name.contains("NumPadKey") || name.contains("Key")) -> out.add(child)
+                child is ViewGroup -> collectDescendantKeys(child, out, depth + 1)
+                child.isClickable || child is android.widget.TextView || name.contains("Key") -> out.add(child)
+            }
+        }
+    }
+
     companion object {
         private const val TAG = "OriginHooks/KeyguardElastic"
 
@@ -612,17 +767,21 @@ class KeyguardBouncerElasticHook(
 
         private val NUMPAD_KEY_CLASSES = arrayOf(
             "com.android.keyguard.vivo.bouncer.VivoNumPadKey", // OS 6 & OS 7
+            "com.android.keyguard.vivo.global.VivoGlobalNumPadKey", // OS 5 global / OS 7 global variants
             "com.android.keyguard.VivoNumPadKey",              // OS 5
             "com.android.keyguard.NumPadKey",                  // AOSP fallback
         )
         private val VIVO_PIN_VIEW_CLASSES = arrayOf(
             "com.android.keyguard.vivo.bouncer.VivoPinView",        // OS 6 & OS 7
             "com.android.keyguard.vivo.bouncer.VivoPinViewComplex", // OS 6 & OS 7
+            "com.android.keyguard.vivo.global.VivoGlobalPinView",   // OS 5 global / OS 7 global variants
+            "com.android.keyguard.vivo.global.VivoGlobalPinViewComplex",
             "com.android.keyguard.VivoPinView",                     // OS 5
             "com.android.keyguard.VivoPinViewComplex",              // OS 5
         )
         private val PATTERN_CONTAINER_CLASSES = arrayOf(
             "com.android.keyguard.vivo.bouncer.VivoPatternView", // OS 6 & OS 7
+            "com.android.keyguard.vivo.global.VivoGlobalPatternView", // OS 5 global / OS 7 global variants
             "com.android.keyguard.VivoPatternView",              // OS 5
             "com.android.keyguard.KeyguardPatternView",          // AOSP fallback
         )
