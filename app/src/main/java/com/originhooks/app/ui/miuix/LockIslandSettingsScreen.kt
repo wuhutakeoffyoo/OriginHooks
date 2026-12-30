@@ -79,6 +79,7 @@ fun LockIslandSettingsScreen(
     var expandMode by remember { mutableStateOf(HookPreferences.getIslandLockExpandMode(context, service)) }
     var autoHideUnlocked by remember { mutableStateOf(HookPreferences.isIslandLockAutoHideUnlocked(context, service)) }
     var autoHideSec by remember { mutableIntStateOf(HookPreferences.getIslandLockAutoHideSec(context, service)) }
+    var unlockHoldSec by remember { mutableIntStateOf(HookPreferences.getIslandLockUnlockHoldSec(context, service)) }
     var offsetY by remember { mutableIntStateOf(HookPreferences.getIslandLockOffsetY(context, service)) }
     var previewMode by remember { mutableStateOf(LockIslandView.Mode.SCANNING) }
     var previewTick by remember { mutableIntStateOf(0) }
@@ -458,70 +459,130 @@ fun LockIslandSettingsScreen(
                 }
             }
 
-            // 4.5 Auto-hide after staying on lockscreen upon unlock
+            // 4.5 Post-unlock visibility & auto-hide after staying on lockscreen
             item {
-                SmallTitle(text = strings.lockIslandUnlockBehaviorSection)
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        SwitchPreference(
-                            title = strings.lockIslandAutoHideTitle,
-                            summary = String.format(strings.lockIslandAutoHideDescFmt, autoHideSec),
-                            checked = autoHideUnlocked,
-                            onCheckedChange = { checked ->
-                                autoHideUnlocked = checked
-                                HookPreferences.setIslandLockAutoHideUnlocked(context, service, checked)
-                            },
-                        )
-                        AnimatedVisibility(visible = autoHideUnlocked) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = strings.lockIslandAutoHideDelayTitle,
-                                        style = MiuixTheme.textStyles.body1,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MiuixTheme.colorScheme.onSurface,
-                                    )
-                                    val secPresets = listOf(1, 2, 3, 5)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SmallTitle(text = strings.lockIslandUnlockBehaviorSection)
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = strings.lockIslandUnlockHoldTitle,
+                                style = MiuixTheme.textStyles.body1,
+                                fontWeight = FontWeight.Medium,
+                                color = MiuixTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = String.format(strings.lockIslandUnlockHoldDescFmt, unlockHoldSec),
+                                style = MiuixTheme.textStyles.footnote1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                            val holdPresets = listOf(0, 1, 2, 3, 5, 10)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                holdPresets.forEach { sec ->
+                                    val selected = unlockHoldSec == sec
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (selected) {
+                                                    MiuixTheme.colorScheme.primary
+                                                } else {
+                                                    MiuixTheme.colorScheme.surfaceContainerHigh
+                                                },
+                                            )
+                                            .clickable {
+                                                unlockHoldSec = sec
+                                                HookPreferences.setIslandLockUnlockHoldSec(context, service, sec)
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        secPresets.forEach { sec ->
-                                            val selected = autoHideSec == sec
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(
-                                                        if (selected) {
-                                                            MiuixTheme.colorScheme.primary
+                                        Text(
+                                            text = "${sec}s",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                MiuixTheme.colorScheme.onPrimary
+                                            } else {
+                                                MiuixTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SwitchPreference(
+                                title = strings.lockIslandAutoHideTitle,
+                                summary = String.format(strings.lockIslandAutoHideDescFmt, autoHideSec),
+                                checked = autoHideUnlocked,
+                                onCheckedChange = { checked ->
+                                    autoHideUnlocked = checked
+                                    HookPreferences.setIslandLockAutoHideUnlocked(context, service, checked)
+                                },
+                            )
+                            AnimatedVisibility(visible = autoHideUnlocked) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = strings.lockIslandAutoHideDelayTitle,
+                                            style = MiuixTheme.textStyles.body1,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MiuixTheme.colorScheme.onSurface,
+                                        )
+                                        val secPresets = listOf(1, 2, 3, 5)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            secPresets.forEach { sec ->
+                                                val selected = autoHideSec == sec
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(
+                                                            if (selected) {
+                                                                MiuixTheme.colorScheme.primary
+                                                            } else {
+                                                                MiuixTheme.colorScheme.surfaceContainerHigh
+                                                            },
+                                                        )
+                                                        .clickable {
+                                                            autoHideSec = sec
+                                                            HookPreferences.setIslandLockAutoHideSec(context, service, sec)
+                                                        }
+                                                        .padding(vertical = 8.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = "${sec}s",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                        color = if (selected) {
+                                                            MiuixTheme.colorScheme.onPrimary
                                                         } else {
-                                                            MiuixTheme.colorScheme.surfaceContainerHigh
+                                                            MiuixTheme.colorScheme.onSurface
                                                         },
                                                     )
-                                                    .clickable {
-                                                        autoHideSec = sec
-                                                        HookPreferences.setIslandLockAutoHideSec(context, service, sec)
-                                                    }
-                                                    .padding(vertical = 8.dp),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text(
-                                                    text = "${sec}s",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                    color = if (selected) {
-                                                        MiuixTheme.colorScheme.onPrimary
-                                                    } else {
-                                                        MiuixTheme.colorScheme.onSurface
-                                                    },
-                                                )
+                                                }
                                             }
                                         }
                                     }

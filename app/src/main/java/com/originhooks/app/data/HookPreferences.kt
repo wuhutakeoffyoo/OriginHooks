@@ -265,6 +265,7 @@ object HookPreferences {
     const val ISLAND_LOCK_EXPAND_ALWAYS = "always"
     const val KEY_ISLAND_LOCK_AUTO_HIDE_UNLOCKED = "island_lock_auto_hide_unlocked"
     const val KEY_ISLAND_LOCK_AUTO_HIDE_SEC = "island_lock_auto_hide_sec"
+    const val KEY_ISLAND_LOCK_UNLOCK_HOLD_SEC = "island_lock_unlock_hold_sec"
     const val KEY_ISLAND_LOCK_OFFSET_Y = "island_lock_offset_y"
 
     // Island Aura / Spot Glow (0 = Off, 1..13 = NeOrigin Aura & Advanced Visual effects)
@@ -2665,7 +2666,9 @@ object HookPreferences {
         getRemotePrefs(service)?.edit()?.putBoolean(KEY_OTA_BLOCK_DEVICE_NOTIF, enabled)?.apply()
     }
 
-    private const val SYSTEMUI_RESTART_COOLDOWN_MS = 75_000L
+    // Matches ForceStopBridgeHook's 12 s SystemUI restart guard plus a small margin
+    // so the bridge cooldown has always expired when the UI lets the user retry.
+    private const val SYSTEMUI_RESTART_COOLDOWN_MS = 13_000L
 
     @Volatile
     private var lastSystemUiForceStopElapsedMs: Long = 0L
@@ -3633,6 +3636,12 @@ object HookPreferences {
 
     fun setIslandLockAutoHideSec(context: Context, service: XposedService?, sec: Int) =
         writeIntPref(context, service, KEY_ISLAND_LOCK_AUTO_HIDE_SEC, sec.coerceIn(1, 10))
+
+    fun getIslandLockUnlockHoldSec(context: Context, service: XposedService?): Int =
+        readIntPref(context, service, KEY_ISLAND_LOCK_UNLOCK_HOLD_SEC, 3).coerceIn(0, 30)
+
+    fun setIslandLockUnlockHoldSec(context: Context, service: XposedService?, sec: Int) =
+        writeIntPref(context, service, KEY_ISLAND_LOCK_UNLOCK_HOLD_SEC, sec.coerceIn(0, 30))
 
     // ---- Karaoke Live Lyrics Strip ----
     fun isLyricStripShowStrip(context: Context, service: XposedService?): Boolean =

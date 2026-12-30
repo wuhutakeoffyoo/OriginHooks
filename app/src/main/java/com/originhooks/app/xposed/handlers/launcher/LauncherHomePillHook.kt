@@ -237,7 +237,7 @@ class LauncherHomePillHook(
             val m = View::class.java.getDeclaredMethod("setVisibility", Int::class.javaPrimitiveType)
             module.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
                 val view = chain.thisObject as? View
-                if (!cleanedUp && view != null && isPillVisualView(view)) {
+                if (!cleanedUp && !internalAlpha && view != null && isPillVisualView(view)) {
                     if (isHomeIndicatorView(view)) {
                         indicatorRef = WeakReference(view)
                         wireUpslide(view.context.applicationContext)

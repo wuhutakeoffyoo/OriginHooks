@@ -259,11 +259,14 @@ class LockIslandView(
                 openSpring.target = 0f
             }
             Mode.UNLOCKED -> {
-                widthSpring.target = restWidth
-                heightSpring.target = restHeight
-                growSpring.target = 0f
+                // Keep the classic big capsule with the 3D scan ring during the
+                // shackle-open unlock animation; onDraw collapses it to the compact
+                // rest capsule after restAt while the open lock stays visible.
+                widthSpring.target = bigWidth
+                heightSpring.target = bigHeight
+                growSpring.target = 1f
                 contentSpring.target = 1f
-                ringSpring.target = 0f
+                ringSpring.target = 1f
                 settleSpring.target = 0f
                 openSpring.target = 0f
             }
@@ -320,15 +323,23 @@ class LockIslandView(
                 unlockBadgeSpring.target = 0f
             }
             Mode.UNLOCKED -> {
-                widthSpring.target = expRestWidth
-                heightSpring.target = expRestHeight
-                growSpring.target = 0f
                 contentSpring.target = 1f
                 ringSpring.target = 0f
                 settleSpring.target = 0f
-                expandCardSpring.target = 0f
                 unlockBadgeSpring.target = 0f
                 openSpring.target = 0f
+                if (neverExpand) {
+                    widthSpring.target = expRestWidth
+                    heightSpring.target = expRestHeight
+                    growSpring.target = 0f
+                    expandCardSpring.target = 0f
+                } else {
+                    // ON_SCAN and ALWAYS keep the detailed card expanded while unlocking.
+                    widthSpring.target = ew
+                    heightSpring.target = eh
+                    growSpring.target = 1f
+                    expandCardSpring.target = 1f
+                }
             }
         }
     }

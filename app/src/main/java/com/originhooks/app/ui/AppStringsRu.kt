@@ -233,6 +233,7 @@ object RussianStrings : AppStrings {
     override val homePendingApplyReboot = "Требуется перезагрузка устройства"
     override val homePendingApplyRestartAction = "Перезапустить"
     override val homePendingApplyRebootAction = "Как перезагрузить"
+    override val sysUiRestartCooldownFmt = "Подождите %d с перед повторным перезапуском System UI, чтобы не включился безопасный режим LSPosed."
     override val cnGmsNeedRebootDialogMsg = "Остановка приложений не требуется.\n\nPackageManagerService читает SystemConfig один раз при старте. После изменения просто перезагрузите смартфон."
 
     override val featAiHistoryTitle = "Настройка кнопки ИИ (Шторка уведомлений)"
@@ -1568,6 +1569,8 @@ object RussianStrings : AppStrings {
     override val lockIslandAutoHideTitle = "Скрывать на экране блокировки после разблокировки"
     override val lockIslandAutoHideDescFmt = "Если включено «Оставаться на экране блокировки после разблокировки по лицу», автоматически скрывать замок через %d с."
     override val lockIslandAutoHideDelayTitle = "Задержка скрытия"
+    override val lockIslandUnlockHoldTitle = "Оставлять после разблокировки"
+    override val lockIslandUnlockHoldDescFmt = "Держать разблокированный замок в островке ещё %d с после разблокировки (0 с — скрыть сразу)."
     override val lockIslandPositionSection = "Выравнивание по вертикали"
     override val lockIslandOffsetYTitle = "Вертикальное смещение"
     override val lockIslandResetOffsetBtn = "Сбросить смещение на 0 px"
