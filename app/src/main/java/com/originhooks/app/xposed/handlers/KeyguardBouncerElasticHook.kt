@@ -50,7 +50,25 @@ class KeyguardBouncerElasticHook(
         Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap()))
     private val lastAppearMsByView: MutableMap<View, Long> =
         Collections.synchronizedMap(WeakHashMap())
+    private val pendingLayeredAppear: MutableMap<View, LayeredAppearPlan> =
+        Collections.synchronizedMap(WeakHashMap())
+    private val pendingPatternAppear: MutableMap<View, PatternAppearPlan> =
+        Collections.synchronizedMap(WeakHashMap())
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private class LayeredAppearPlan(
+        val pinView: View,
+        val rows: List<List<View>>,
+        val factor: Float,
+        var started: Boolean = false,
+    )
+
+    private class PatternAppearPlan(
+        val view: View,
+        val factor: Float,
+        val startScale: Float,
+        var started: Boolean = false,
+    )
     @Volatile private var dexKitAttempted: Boolean = false
 
     @SuppressLint("PrivateApi")
@@ -173,6 +191,8 @@ class KeyguardBouncerElasticHook(
         trackedAnimatedViews.clear()
         pressedKeys.clear()
         lastAppearMsByView.clear()
+        pendingLayeredAppear.clear()
+        pendingPatternAppear.clear()
         mainHandler.removeCallbacksAndMessages(null)
     }
 
@@ -185,6 +205,8 @@ class KeyguardBouncerElasticHook(
         ) {
             reloadConfig()
             if (!enabled) {
+                pendingLayeredAppear.clear()
+                pendingPatternAppear.clear()
                 val views = synchronized(trackedAnimatedViews) { trackedAnimatedViews.toList() }
                 runOnMain {
                     for (v in views) restoreViewVisualState(v)
@@ -342,14 +364,9 @@ class KeyguardBouncerElasticHook(
                                 }.getOrDefault(false)
                                 val res = chain.proceed()
                                 if (pinView != null && enabled && appearAnimEnabled && !wasResumed) {
-                                    if (pinView.isShown) {
-                                        triggerVivoPinAppearDebounced(pinView, nonNullKeys)
-                                    } else {
-                                        pinView.post {
-                                            if (enabled && appearAnimEnabled && pinView.isAttachedToWindow) {
-                                                triggerVivoPinAppearDebounced(pinView, nonNullKeys)
-                                            }
-                                        }
+                                    val plan = prepareVivoPinAppear(pinView, nonNullKeys)
+                                    if (plan != null) {
+                                        scheduleAppearAfterReveal(pinView) { startLayeredAppear(plan) }
                                     }
                                 }
                                 res
@@ -366,7 +383,10 @@ class KeyguardBouncerElasticHook(
                                 val res = chain.proceed()
                                 val pinView = chain.thisObject as? View
                                 if (pinView != null && enabled && appearAnimEnabled) {
-                                    triggerVivoPinAppearDebounced(pinView, nonNullKeys)
+                                    val plan = prepareVivoPinAppear(pinView, nonNullKeys)
+                                    if (plan != null) {
+                                        scheduleAppearAfterReveal(pinView) { startLayeredAppear(plan) }
+                                    }
                                 }
                                 res
                             }
@@ -451,7 +471,10 @@ class KeyguardBouncerElasticHook(
                                 val res = chain.proceed()
                                 val v = chain.thisObject as? View
                                 if (v != null && enabled && appearAnimEnabled) {
-                                    animatePatternSpringIn(v)
+                                    val plan = preparePatternAppear(v)
+                                    if (plan != null) {
+                                        scheduleAppearAfterReveal(v) { startPatternAppear(plan) }
+                                    }
                                 }
                                 res
                             }
@@ -501,12 +524,175 @@ class KeyguardBouncerElasticHook(
         return 0
     }
 
-    private fun triggerVivoPinAppearDebounced(pinView: View, keyFields: Array<Field>) {
+    /**
+     * On OriginOS 5/6 the bouncer panel holds container alpha at 0 for ~150 ms and then fades
+     * in over ~350 ms after `startAppearAnimation()` is invoked. To keep the layered spring
+     * visible, the keys are put into their pre-spring state immediately (while the panel is
+     * still transparent) and only released once the bouncer container has become visibly
+     * opaque. This avoids both an invisible animation and a full-size flash before the spring.
+     * If ancestors are already visible (or there is no animated ancestor), release immediately.
+     */
+    private fun scheduleAppearAfterReveal(view: View, attempt: Int = 0, onReady: () -> Unit) {
+        if (!enabled || !appearAnimEnabled || !view.isAttachedToWindow) return
+        val shown = view.isShown
+        if ((shown && ancestorsRevealStarted(view)) || attempt >= 30) {
+            if (shown) onReady()
+            return
+        }
+        mainHandler.postDelayed({
+            scheduleAppearAfterReveal(view, attempt + 1, onReady)
+        }, 20L)
+    }
+
+    private fun ancestorsRevealStarted(view: View): Boolean {
+        var parent = view.parent as? View
+        var depth = 0
+        while (parent != null && depth < 8) {
+            val name = parent.javaClass.name
+            val animatedContainer = name.contains("KeyguardSecurityContainer") ||
+                name.contains("KeyguardBouncer") ||
+                name.contains("NotificationShadeWindow") ||
+                name.contains("Bouncer")
+            if (animatedContainer && parent.alpha < 0.28f) return false
+            parent = parent.parent as? View
+            depth++
+        }
+        return true
+    }
+
+    private fun prepareVivoPinAppear(pinView: View, keyFields: Array<Field>): LayeredAppearPlan? {
         val now = android.os.SystemClock.uptimeMillis()
         val last = lastAppearMsByView[pinView] ?: 0L
-        if (now - last < 220L) return
+        if (now - last < 220L) return null
         lastAppearMsByView[pinView] = now
-        animateVivoPinLayeredIn(pinView, keyFields)
+
+        val keys = ArrayList<View>(10)
+        for (f in keyFields) {
+            val k = runCatching { f.get(pinView) as? View }.getOrNull() ?: continue
+            keys.add(k)
+        }
+        if (keys.isEmpty()) {
+            collectDescendantKeys(pinView, keys, 0)
+        }
+        if (keys.isEmpty()) return null
+
+        // On OS 6 VivoPinViewComplex, each visual row sits inside its own horizontal LinearLayout
+        // so key.top == 0 for every key. Use parent row's top coordinate when available so
+        // top-to-bottom staggering stays accurate even when RandomPinPadHook has shuffled digits.
+        fun rowCoord(v: View): Int = (v.parent as? View)?.top?.takeIf { it > 0 } ?: v.top
+        val hasLayout = keys.any { rowCoord(it) > 0 }
+        val rowBuckets: List<List<View>> = if (hasLayout) {
+            keys.sortedBy { rowCoord(it) }
+                .groupBy { rowCoord(it) / 48 }
+                .values
+                .toList()
+        } else {
+            listOf(
+                listOfNotNull(keys.getOrNull(1), keys.getOrNull(2), keys.getOrNull(3)),
+                listOfNotNull(keys.getOrNull(4), keys.getOrNull(5), keys.getOrNull(6)),
+                listOfNotNull(keys.getOrNull(7), keys.getOrNull(8), keys.getOrNull(9)),
+                listOfNotNull(keys.getOrNull(0)),
+            )
+        }
+
+        val density = pinView.resources.displayMetrics.density.takeIf { it > 0f } ?: 3f
+        val factor = strengthFactor()
+        val startScale = (1f - 0.18f * factor).coerceIn(0.72f, 0.90f)
+        val startDy = density * (18f * factor).coerceIn(10f, 30f)
+        val plan = LayeredAppearPlan(pinView, rowBuckets, factor)
+        pendingLayeredAppear[pinView] = plan
+        for (row in rowBuckets) {
+            for (keyView in row) {
+                trackedAnimatedViews.add(keyView)
+                if (keyView.width > 0) keyView.pivotX = keyView.width * 0.5f
+                if (keyView.height > 0) keyView.pivotY = keyView.height * 0.5f
+                keyView.animate().cancel()
+                keyView.scaleX = startScale
+                keyView.scaleY = startScale
+                keyView.translationY = startDy
+            }
+        }
+        return plan
+    }
+
+    private fun startLayeredAppear(plan: LayeredAppearPlan) {
+        if (plan.started) return
+        if (!enabled || !appearAnimEnabled || !plan.pinView.isAttachedToWindow) {
+            pendingLayeredAppear.remove(plan.pinView)
+            return
+        }
+        if (pendingLayeredAppear[plan.pinView] !== plan) return
+        plan.started = true
+        pendingLayeredAppear.remove(plan.pinView)
+
+        val factor = plan.factor
+        val overshoot = (1.30f + 0.16f * factor).coerceIn(1.22f, 1.58f)
+        val interpolator = PathInterpolator(0.34f, overshoot, 0.64f, 1f)
+        plan.rows.forEachIndexed { rowIdx, row ->
+            val delay = rowIdx * 42L
+            for (keyView in row) {
+                if (keyView in pressedKeys || !keyView.isAttachedToWindow) continue
+                if (keyView.width > 0) keyView.pivotX = keyView.width * 0.5f
+                if (keyView.height > 0) keyView.pivotY = keyView.height * 0.5f
+                keyView.animate().cancel()
+                keyView.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .translationY(0f)
+                    .setStartDelay(delay)
+                    .setDuration(380L)
+                    .setInterpolator(interpolator)
+                    .withEndAction {
+                        keyView.scaleX = 1f
+                        keyView.scaleY = 1f
+                        keyView.translationY = 0f
+                    }
+                    .start()
+            }
+        }
+    }
+
+    private fun preparePatternAppear(view: View): PatternAppearPlan? {
+        val now = android.os.SystemClock.uptimeMillis()
+        val last = lastAppearMsByView[view] ?: 0L
+        if (now - last < 220L) return null
+        lastAppearMsByView[view] = now
+        val factor = strengthFactor()
+        val startScale = (1f + 0.22f * factor).coerceIn(1.10f, 1.38f)
+        val plan = PatternAppearPlan(view, factor, startScale)
+        pendingPatternAppear[view] = plan
+        trackedAnimatedViews.add(view)
+        view.animate().cancel()
+        view.scaleX = startScale
+        view.scaleY = startScale
+        return plan
+    }
+
+    private fun startPatternAppear(plan: PatternAppearPlan) {
+        if (plan.started) return
+        val view = plan.view
+        if (!enabled || !appearAnimEnabled || !view.isAttachedToWindow) {
+            pendingPatternAppear.remove(view)
+            return
+        }
+        if (pendingPatternAppear[view] !== plan) return
+        plan.started = true
+        pendingPatternAppear.remove(view)
+        val overshoot = (1.24f + 0.16f * plan.factor).coerceIn(1.18f, 1.50f)
+        if (view.width > 0) view.pivotX = view.width * 0.5f
+        if (view.height > 0) view.pivotY = view.height * 0.5f
+        trackedAnimatedViews.add(view)
+        view.animate().cancel()
+        view.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(400L)
+            .setInterpolator(PathInterpolator(0.34f, overshoot, 0.64f, 1f))
+            .withEndAction {
+                view.scaleX = 1f
+                view.scaleY = 1f
+            }
+            .start()
     }
 
     private fun animateKeyPressDown(view: View) {
@@ -549,73 +735,6 @@ class KeyguardBouncerElasticHook(
             .start()
     }
 
-    private fun animateVivoPinLayeredIn(pinView: View, keyFields: Array<Field>) {
-        val keys = ArrayList<View>(10)
-        for (f in keyFields) {
-            val k = runCatching { f.get(pinView) as? View }.getOrNull() ?: continue
-            keys.add(k)
-        }
-        if (keys.isEmpty()) {
-            collectDescendantKeys(pinView, keys, 0)
-        }
-        if (keys.isEmpty()) return
-
-        // On OS 6 VivoPinViewComplex, each visual row sits inside its own horizontal LinearLayout
-        // so key.top == 0 for every key. Use parent row's top coordinate when available so
-        // top-to-bottom staggering stays accurate even when RandomPinPadHook has shuffled digits.
-        fun rowCoord(v: View): Int = (v.parent as? View)?.top?.takeIf { it > 0 } ?: v.top
-        val hasLayout = keys.any { rowCoord(it) > 0 }
-        val rowBuckets: List<List<View>> = if (hasLayout) {
-            keys.sortedBy { rowCoord(it) }
-                .groupBy { rowCoord(it) / 48 }
-                .values
-                .toList()
-        } else {
-            listOf(
-                listOfNotNull(keys.getOrNull(1), keys.getOrNull(2), keys.getOrNull(3)),
-                listOfNotNull(keys.getOrNull(4), keys.getOrNull(5), keys.getOrNull(6)),
-                listOfNotNull(keys.getOrNull(7), keys.getOrNull(8), keys.getOrNull(9)),
-                listOfNotNull(keys.getOrNull(0)),
-            )
-        }
-
-        val density = pinView.resources.displayMetrics.density.takeIf { it > 0f } ?: 3f
-        val factor = strengthFactor()
-        val startScale = (1f - 0.16f * factor).coerceIn(0.74f, 0.92f)
-        val startDy = density * (16f * factor).coerceIn(8f, 28f)
-        val overshoot = (1.28f + 0.16f * factor).coerceIn(1.20f, 1.56f)
-        val interpolator = PathInterpolator(0.34f, overshoot, 0.64f, 1f)
-
-        rowBuckets.forEachIndexed { rowIdx, row ->
-            val delay = rowIdx * 24L
-            for (keyView in row) {
-                trackedAnimatedViews.add(keyView)
-                if (keyView.width > 0) keyView.pivotX = keyView.width * 0.5f
-                if (keyView.height > 0) keyView.pivotY = keyView.height * 0.5f
-                keyView.animate().cancel()
-                keyView.scaleX = startScale
-                keyView.scaleY = startScale
-                keyView.translationY = startDy
-                keyView.alpha = 0.05f
-                keyView.animate()
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .translationY(0f)
-                    .alpha(1f)
-                    .setStartDelay(delay)
-                    .setDuration(320L)
-                    .setInterpolator(interpolator)
-                    .withEndAction {
-                        keyView.scaleX = 1f
-                        keyView.scaleY = 1f
-                        keyView.translationY = 0f
-                        keyView.alpha = 1f
-                    }
-                    .start()
-            }
-        }
-    }
-
     private fun animateGenericLayeredAppear(root: ViewGroup) {
         val density = root.resources.displayMetrics.density.takeIf { it > 0f } ?: 3f
         val factor = strengthFactor()
@@ -643,34 +762,6 @@ class KeyguardBouncerElasticHook(
                     child.scaleY = 1f
                     child.translationY = 0f
                     child.alpha = 1f
-                }
-                .start()
-        }
-    }
-
-    private fun animatePatternSpringIn(view: View) {
-        trackedAnimatedViews.add(view)
-        val factor = strengthFactor()
-        val startScale = (1f + 0.22f * factor).coerceIn(1.10f, 1.38f)
-        val overshoot = (1.24f + 0.16f * factor).coerceIn(1.18f, 1.50f)
-        view.post {
-            if (!view.isAttachedToWindow) return@post
-            if (view.width > 0) view.pivotX = view.width * 0.5f
-            if (view.height > 0) view.pivotY = view.height * 0.5f
-            view.animate().cancel()
-            view.scaleX = startScale
-            view.scaleY = startScale
-            view.alpha = 0.05f
-            view.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .alpha(1f)
-                .setDuration(350L)
-                .setInterpolator(PathInterpolator(0.34f, overshoot, 0.64f, 1f))
-                .withEndAction {
-                    view.scaleX = 1f
-                    view.scaleY = 1f
-                    view.alpha = 1f
                 }
                 .start()
         }
@@ -705,6 +796,7 @@ class KeyguardBouncerElasticHook(
     }
 
     private fun restoreVivoPinKeys(pinView: View, keyFields: Array<Field>) {
+        pendingLayeredAppear.remove(pinView)
         for (f in keyFields) {
             val k = runCatching { f.get(pinView) as? View }.getOrNull() ?: continue
             restoreViewVisualState(k)
@@ -712,6 +804,8 @@ class KeyguardBouncerElasticHook(
     }
 
     private fun restoreViewVisualState(view: View) {
+        pendingPatternAppear.remove(view)
+        pendingLayeredAppear.remove(view)
         runCatching {
             view.animate().cancel()
             view.scaleX = 1f
