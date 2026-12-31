@@ -3975,7 +3975,7 @@ private fun DrawScope.sceneOIslandLock(t: Float, W: Float, H: Float, tm: TextMea
     val statusText = when {
         unlocked > 0.5f -> pv(lang, "Разблокировано", "Unlocked", "Đã mở khóa", "已解锁")
         scan > 0.45f -> pv(lang, "Сканирование лица", "Scanning face", "Đang quét khuôn mặt", "正在扫描面部")
-        else -> pv(lang, "Face Unlock", "Face Unlock", "Face Unlock", "人脸解锁")
+        else -> pv(lang, "Разблокировка по лицу", "Face Unlock", "Mở khóa khuôn mặt", "人脸解锁")
     }
     txt(tm, statusText, ix + 108f, 46f, 32f, OC_TEXT, FontWeight.SemiBold, titleA, maxWidth = iw - 140f)
     txt(tm, if (unlocked > 0.5f) pv(lang, "Замок в Острове открыт", "Island lock opened", "Đã mở khóa trên đảo", "灵动岛锁已打开") else pv(lang, "Замок в Острове", "Island lock", "Khóa trên đảo", "灵动岛锁定"), ix + 108f, 86f, 23f, ringColor, FontWeight.Medium, titleA, maxWidth = iw - 140f)

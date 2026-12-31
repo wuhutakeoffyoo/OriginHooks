@@ -688,9 +688,9 @@ class LockIslandView(
                 else -> "Scanning face" to ""
             }
             else -> when (lang) {
-                "vi" -> "Face Unlock" to ""
+                "vi" -> "Mở khóa khuôn mặt" to ""
                 "zh" -> "人脸解锁" to ""
-                "ru" -> "Face Unlock" to ""
+                "ru" -> "Разблокировка по лицу" to ""
                 else -> "Face Unlock" to ""
             }
         }
