@@ -206,42 +206,46 @@ fun LockIslandSettingsScreen(
                             LockIslandView.Mode.FAILED to strings.lockIslandStateFailed,
                             LockIslandView.Mode.UNLOCKED to strings.lockIslandStateUnlocked,
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            modes.forEach { (m, label) ->
-                                val selected = previewMode == m
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (selected) {
-                                                MiuixTheme.colorScheme.primary
+                        // Two chips per row so long localized state names (RU/VI/UK)
+                        // stay readable instead of being ellipsized in one tight row.
+                        modes.chunked(2).forEach { rowModes ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                rowModes.forEach { (m, label) ->
+                                    val selected = previewMode == m
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (selected) {
+                                                    MiuixTheme.colorScheme.primary
+                                                } else {
+                                                    MiuixTheme.colorScheme.surfaceContainerHigh
+                                                },
+                                            )
+                                            .clickable {
+                                                previewMode = m
+                                                previewTick++
+                                            }
+                                            .padding(vertical = 8.dp, horizontal = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                MiuixTheme.colorScheme.onPrimary
                                             } else {
-                                                MiuixTheme.colorScheme.surfaceContainerHigh
+                                                MiuixTheme.colorScheme.onSurface
                                             },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                        .clickable {
-                                            previewMode = m
-                                            previewTick++
-                                        }
-                                        .padding(vertical = 7.dp, horizontal = 4.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (selected) {
-                                            MiuixTheme.colorScheme.onPrimary
-                                        } else {
-                                            MiuixTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    }
                                 }
                             }
                         }

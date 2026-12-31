@@ -285,7 +285,10 @@ class LockIslandView(
             }
             Mode.LOCKED -> {
                 contentSpring.target = 1f
-                ringSpring.target = 0f
+                // Keep the scan ring sweeping while waiting for face unlock so the
+                // detailed card is never a static label; SCANNING switches the copy
+                // to "Scanning face" and drives the moving bottom scan segment.
+                ringSpring.target = 1f
                 settleSpring.target = 0f
                 openSpring.target = 0f
                 unlockBadgeSpring.target = 0f
@@ -647,7 +650,7 @@ class LockIslandView(
                     fill.alpha = (235f * textAlpha).toInt()
                     canvas.drawRoundRect(barLeft, barTop, barLeft + barW, barTop + barH, barR, barR, fill)
                 }
-                mode == Mode.SCANNING -> {
+                mode == Mode.SCANNING || mode == Mode.LOCKED -> {
                     val segW = barW * 0.42f
                     val travel = barW - segW
                     val pos = 0.5f - 0.5f * cos(elapsedSec * 4.4f)
@@ -667,30 +670,67 @@ class LockIslandView(
     }
 
     private fun localizedLabels(): Pair<String, String> {
-        val lang = Locale.getDefault().language.lowercase(Locale.ROOT)
+        val locale = Locale.getDefault()
+        val lang = locale.language.lowercase(Locale.ROOT)
+        val country = locale.country.uppercase(Locale.ROOT)
+        val script = locale.script.lowercase(Locale.ROOT)
+        val zhTw = lang == "zh" &&
+            (country == "TW" || country == "HK" || country == "MO" || script == "hant")
         return when (mode) {
-            Mode.UNLOCKED -> when (lang) {
-                "vi" -> "Đã mở khóa" to ""
-                "zh" -> "已解锁" to ""
-                "ru" -> "Разблокировано" to ""
+            Mode.UNLOCKED -> when {
+                lang == "ru" -> "Разблокировано" to ""
+                lang == "uk" -> "Розблоковано" to ""
+                lang == "vi" -> "Đã mở khóa" to ""
+                zhTw -> "已解鎖" to ""
+                lang == "zh" -> "已解锁" to ""
+                lang == "ja" -> "ロック解除済み" to ""
+                lang == "ko" -> "잠금 해제됨" to ""
+                lang == "es" -> "Desbloqueado" to ""
+                lang == "pt" -> "Desbloqueado" to ""
+                lang == "id" -> "Terbuka" to ""
+                lang == "th" -> "ปลดล็อกแล้ว" to ""
                 else -> "Unlocked" to ""
             }
-            Mode.FAILED -> when (lang) {
-                "vi" -> "Không nhận diện được" to "Thử lại hoặc dùng vân tay"
-                "zh" -> "面部识别失败" to "请重试或使用指纹"
-                "ru" -> "Лицо не распознано" to "Повторите попытку"
+            Mode.FAILED -> when {
+                lang == "ru" -> "Лицо не распознано" to "Повторите попытку"
+                lang == "uk" -> "Обличчя не розпізнано" to "Спробуйте ще раз"
+                lang == "vi" -> "Không nhận diện được" to "Thử lại hoặc dùng vân tay"
+                zhTw -> "臉部辨識失敗" to "請重試或使用指紋"
+                lang == "zh" -> "面部识别失败" to "请重试或使用指纹"
+                lang == "ja" -> "顔が認識されません" to "もう一度お試しください"
+                lang == "ko" -> "얼굴을 인식하지 못했습니다" to "다시 시도하세요"
+                lang == "es" -> "Rostro no reconocido" to "Inténtalo de nuevo"
+                lang == "pt" -> "Rosto não reconhecido" to "Tente novamente"
+                lang == "id" -> "Wajah tidak dikenali" to "Coba lagi"
+                lang == "th" -> "จดจำใบหน้าไม่สำเร็จ" to "ลองอีกครั้ง"
                 else -> "Face not recognized" to "Try again"
             }
-            Mode.SCANNING -> when (lang) {
-                "vi" -> "Đang quét khuôn mặt" to ""
-                "zh" -> "正在扫描面部" to ""
-                "ru" -> "Сканирование лица" to ""
+            Mode.SCANNING -> when {
+                lang == "ru" -> "Сканирование лица" to ""
+                lang == "uk" -> "Сканування обличчя" to ""
+                lang == "vi" -> "Đang quét khuôn mặt" to ""
+                zhTw -> "正在掃描臉部" to ""
+                lang == "zh" -> "正在扫描面部" to ""
+                lang == "ja" -> "顔をスキャン中" to ""
+                lang == "ko" -> "얼굴 스캔 중" to ""
+                lang == "es" -> "Escaneando rostro" to ""
+                lang == "pt" -> "Escaneando rosto" to ""
+                lang == "id" -> "Memindai wajah" to ""
+                lang == "th" -> "กำลังสแกนใบหน้า" to ""
                 else -> "Scanning face" to ""
             }
-            else -> when (lang) {
-                "vi" -> "Mở khóa khuôn mặt" to ""
-                "zh" -> "人脸解锁" to ""
-                "ru" -> "Разблокировка по лицу" to ""
+            else -> when {
+                lang == "ru" -> "Разблокировка по лицу" to ""
+                lang == "uk" -> "Розблокування за обличчям" to ""
+                lang == "vi" -> "Mở khóa khuôn mặt" to ""
+                zhTw -> "臉部解鎖" to ""
+                lang == "zh" -> "人脸解锁" to ""
+                lang == "ja" -> "顔認証でロック解除" to ""
+                lang == "ko" -> "얼굴 잠금 해제" to ""
+                lang == "es" -> "Desbloqueo facial" to ""
+                lang == "pt" -> "Desbloqueio facial" to ""
+                lang == "id" -> "Buka kunci wajah" to ""
+                lang == "th" -> "ปลดล็อกด้วยใบหน้า" to ""
                 else -> "Face Unlock" to ""
             }
         }

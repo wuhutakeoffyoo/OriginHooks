@@ -76,6 +76,8 @@ class LockIslandHook(
     @Volatile private var unlockHoldMs: Long = DEFAULT_UNLOCK_HOLD_MS
     @Volatile private var windowShown: Boolean = false
     @Volatile private var registeredReceiver: BroadcastReceiver? = null
+    @Volatile private var registeredFaceReceiver: BroadcastReceiver? = null
+    private val faceReceiverRegistered = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     private var startRetryAttempts = 0
     private val receiverRegistered = AtomicBoolean(false)
@@ -186,6 +188,20 @@ class LockIslandHook(
                 Intent.ACTION_USER_PRESENT -> onUserPresent(context)
                 else -> update()
             }
+        }
+    }
+
+    // On OS5 VivoFaceUnlockView lives in the separate com.vivo.systemuiplugin:island
+    // process while the overlay window lives in com.android.systemui. The plugin
+    // instance forwards scan/fail/unlock states over this broadcast so the primary
+    // instance can drive its overlay animation.
+    private val faceStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (cleanedUp) return
+            if (intent?.action != ACTION_FACE_STATE) return
+            val state = intent.getIntExtra(EXTRA_FACE_STATE, -1)
+            if (state < 0) return
+            postMain { onFace(state, app) }
         }
     }
 
@@ -329,7 +345,11 @@ class LockIslandHook(
                         val state = chain.getArg(0) as? Int
                         if (state != null) {
                             val ctx = faceView?.context
-                            postMain { onFace(state, ctx) }
+                            if (ownsWindow) {
+                                postMain { onFace(state, ctx) }
+                            } else {
+                                broadcastFaceState(ctx, state)
+                            }
                         }
                         res
                     }
@@ -337,7 +357,11 @@ class LockIslandHook(
             }.onFailure { module.log(Log.WARN, TAG, "FACE_STATE_HOOK_ERROR ${it.message}") }
         }
         if (hooked > 0) {
-            module.log(Log.INFO, TAG, "LockIsland face view hook installed ($hooked hooks)")
+            module.log(
+                Log.INFO,
+                TAG,
+                "LockIsland face view hook installed ($hooked hooks; tips=${tipsMethods.size} update=${updateMethods.size})",
+            )
             postMain { discoverExistingFaceViews(cls) }
         } else {
             hookedFaceTypes.remove(cls)
@@ -432,6 +456,12 @@ class LockIslandHook(
             receiverRegistered.set(false)
             if (oldReceiver != null) {
                 runCatching { app?.unregisterReceiver(oldReceiver) }
+            }
+            val oldFaceReceiver = registeredFaceReceiver
+            registeredFaceReceiver = null
+            faceReceiverRegistered.set(false)
+            if (oldFaceReceiver != null) {
+                runCatching { app?.unregisterReceiver(oldFaceReceiver) }
             }
             started.set(false)
             startRetryAttempts = 0
@@ -616,6 +646,42 @@ class LockIslandHook(
             registeredReceiver = null
             module.log(Log.WARN, TAG, "RECEIVER_ERROR ${it.message}")
         }
+        if (ownsWindow && faceReceiverRegistered.compareAndSet(false, true)) {
+            runCatching {
+                val faceFilter = IntentFilter(ACTION_FACE_STATE)
+                if (Build.VERSION.SDK_INT >= 33) {
+                    context.registerReceiver(
+                        faceStateReceiver,
+                        faceFilter,
+                        null,
+                        mainHandler,
+                        Context.RECEIVER_EXPORTED,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.registerReceiver(faceStateReceiver, faceFilter, null, mainHandler)
+                }
+                registeredFaceReceiver = faceStateReceiver
+            }.onFailure {
+                faceReceiverRegistered.set(false)
+                registeredFaceReceiver = null
+                module.log(Log.WARN, TAG, "FACE_RECEIVER_ERROR ${it.message}")
+            }
+        }
+    }
+
+    private fun broadcastFaceState(context: Context?, state: Int) {
+        if (cleanedUp) return
+        runCatching {
+            val intent = Intent(ACTION_FACE_STATE).apply {
+                setPackage(FeatureRegistry.PKG_SYSTEMUI)
+                putExtra(EXTRA_FACE_STATE, state)
+            }
+            (context ?: app ?: resolveCurrentApp())?.applicationContext?.sendBroadcast(intent)
+            module.log(Log.INFO, TAG, "forward face state=$state to SystemUI")
+        }.onFailure {
+            module.log(Log.WARN, TAG, "FACE_BROADCAST_ERROR ${it.message}")
+        }
     }
 
     private fun resolveCurrentApp(): Context? = runCatching {
@@ -756,6 +822,9 @@ class LockIslandHook(
     private fun onFace(state: Int, context: Context?) {
         if (cleanedUp) return
         val previous = face
+        if (state != previous) {
+            module.log(Log.INFO, TAG, "face state=$state (prev=$previous) ownsWindow=$ownsWindow")
+        }
         face = state
         if (state == FACE_UNLOCKED) {
             if (unlockedSinceMs == 0L) {
@@ -1007,6 +1076,8 @@ class LockIslandHook(
 
     companion object {
         private const val TAG = "OriginHooks/LockIsland"
+        private const val ACTION_FACE_STATE = "com.originhooks.action.LOCK_ISLAND_FACE_STATE"
+        private const val EXTRA_FACE_STATE = "face_state"
         private const val STATE_CONTROLLER =
             "com.android.systemui.statusbar.policy.KeyguardStateControllerImpl"
         private const val FACE_VIEW =
